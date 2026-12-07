@@ -1,0 +1,33 @@
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('neisRemote', {
+  getInitialState: () => ipcRenderer.invoke('app:getInitialState'),
+  updateConfig: (patch) => ipcRenderer.invoke('config:update', patch),
+  resetConfig: () => ipcRenderer.invoke('config:reset'),
+  exportConfig: () => ipcRenderer.invoke('config:export'),
+  importConfig: () => ipcRenderer.invoke('config:import'),
+  pickLocalFile: (mode) => ipcRenderer.invoke('dialog:pickLocal', mode),
+
+  setWindowMode: (mode) => ipcRenderer.invoke('window:setMode', mode),
+  windowAction: (action, payload) => ipcRenderer.invoke('window:action', action, payload),
+  setModalOpen: (isOpen) => ipcRenderer.invoke('window:setModalOpen', isOpen),
+  setPowerBarOpen: (isOpen) => ipcRenderer.invoke('window:setPowerBarOpen', isOpen),
+
+  openService: (serviceKey) => ipcRenderer.invoke('service:open', serviceKey),
+  triggerButton: (buttonId, opts) => ipcRenderer.invoke('button:trigger', buttonId, opts || {}),
+  tabAction: (action, payload) => ipcRenderer.invoke('tab:action', action, payload),
+
+  scanCurrentMenus: () => ipcRenderer.invoke('menu:scanCurrent'),
+  extendSessionNow: () => ipcRenderer.invoke('keepAlive:extendNow'),
+
+  onStateUpdate: (callback) => {
+    const handler = (_event, state) => callback(state);
+    ipcRenderer.on('app:stateUpdate', handler);
+    return () => ipcRenderer.removeListener('app:stateUpdate', handler);
+  },
+  onToast: (callback) => {
+    const handler = (_event, toast) => callback(toast);
+    ipcRenderer.on('app:toast', handler);
+    return () => ipcRenderer.removeListener('app:toast', handler);
+  },
+});

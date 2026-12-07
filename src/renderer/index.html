@@ -1,0 +1,502 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:;" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>마이 나이스리모컨</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body data-theme="cartoon" data-size="normal" data-mode="expanded">
+
+  <!-- 접기 모드 (Fold Pill) -->
+  <div id="foldShell" class="fold-shell hidden">
+    <span class="fold-dot" id="foldKeepAliveDot" title="로그인 유지 상태"></span>
+    <span class="fold-title">마이 나이스리모컨</span>
+    <button class="fold-btn no-drag" id="btnUnfold" title="펼치기">▼ 펼치기</button>
+    <button class="fold-btn no-drag" id="btnFoldExpand" title="큰 화면">□</button>
+  </div>
+
+  <!-- 메인 앱 셸 -->
+  <div id="appShell" class="app-shell">
+
+    <!-- 최상단 커스텀 리모컨 툴바 -->
+    <header id="toolbar" class="toolbar">
+      <div class="toolbar-left no-drag">
+        <button id="btnPortalStatus" class="portal-circle-btn" title="전원 버튼 — 내 교육청 선택 및 업무포털 로그인">
+          <span id="portalCircleIcon" class="power-icon-wrap" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 2.5v8.5" />
+              <path d="M17.6 5.6a8.5 8.5 0 1 1-11.2 0" />
+            </svg>
+          </span>
+        </button>
+      </div>
+
+      <div id="toolbarButtons" class="toolbar-buttons no-drag" title="마우스 휠로 좌우 스크롤할 수 있습니다">
+        <!-- 동적 그룹 & 커스텀 버튼 렌더링 -->
+      </div>
+
+      <div class="toolbar-right no-drag">
+        <button id="btnOpenEditor" class="util-btn" title="버튼·그룹 편집 및 메뉴 관리">≡</button>
+        <button id="btnOpenHome" class="util-btn" title="홈 / 안내 화면">🏠</button>
+        <button id="btnKeepAliveNow" class="util-btn keepalive-btn" title="로그인 유지 상태 (클릭 시 즉시 연장 시도)">
+          <span class="ka-dot" id="toolbarKaDot"></span>
+          <span class="ka-text" id="toolbarKaText">유지</span>
+        </button>
+        <button id="btnOpenSettings" class="util-btn accent-amber" title="환경 설정">⚙</button>
+
+        <span class="win-sep"></span>
+
+        <button id="btnFoldMode" class="util-btn accent-amber" title="접기 모드">↑</button>
+        <button id="btnToggleMini" class="util-btn accent-amber" title="상단 미니 바 / 큰 화면 전환">◫</button>
+        <button id="btnWinMin" class="util-btn accent-amber" title="최소화">─</button>
+        <button id="btnWinMax" class="util-btn accent-amber" title="최대화 / 복원">□</button>
+        <button id="btnWinClose" class="util-btn accent-rose" title="닫기 (트레이로 숨기기)">✕</button>
+      </div>
+    </header>
+
+    <!-- 전원 버튼 클릭 시 펼쳐지는 교육청 선택 · 업무포털 로그인 바 -->
+    <section id="powerBar" class="power-bar hidden">
+      <div class="power-bar-left">
+        <label class="power-label" for="powerOfficeSelect">내 교육청</label>
+        <select id="powerOfficeSelect" class="power-office-select">
+          <option value="">교육청 선택</option>
+        </select>
+
+        <button id="btnPowerLogin" class="power-login-pill">
+          <span class="power-login-badge" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 2.5v8.5" />
+              <path d="M17.6 5.6a8.5 8.5 0 1 1-11.2 0" />
+            </svg>
+          </span>
+          <span id="powerLoginText">업무포털 로그인</span>
+        </button>
+
+        <label class="power-evpn-chip" title="자택 등 학교 밖에서 접속할 때 원격업무포털(EVPN)로 연결">
+          <input type="checkbox" id="powerEvpnCheck" />
+          <span>교외(EVPN)</span>
+        </label>
+
+        <span class="power-hint">교육청은 한 번만 고르면 기억해요</span>
+      </div>
+
+      <button id="btnClosePowerBar" class="power-close-btn" title="접기">✕</button>
+    </section>
+
+    <!-- 내장 브라우저 서브 탭 바 (웹 탭이 열렸을 때만 표시) -->
+    <div id="subBar" class="sub-bar hidden">
+      <div class="nav-controls">
+        <button id="btnNavBack" class="sub-icon-btn" title="뒤로">←</button>
+        <button id="btnNavForward" class="sub-icon-btn" title="앞으로">→</button>
+        <button id="btnNavReload" class="sub-icon-btn" title="새로고침">↻</button>
+      </div>
+
+      <div id="tabStrip" class="tab-strip">
+        <!-- 동적 열린 탭 렌더링 -->
+      </div>
+
+      <form id="urlForm" class="url-form">
+        <input id="urlInput" type="text" class="url-input" placeholder="주소 입력..." />
+      </form>
+
+      <div class="sub-actions">
+        <button id="btnScanMenus" class="sub-pill-btn" title="현재 나이스·K-에듀파인 화면에서 메뉴 읽어오기">🔍 메뉴 스캔</button>
+        <button id="btnOpenExternal" class="sub-icon-btn" title="기본 브라우저에서 열기">↗</button>
+      </div>
+    </div>
+
+    <!-- 메인 콘텐츠 영역 (홈 온보딩 / 웹뷰 자리) -->
+    <main id="contentArea" class="content-area">
+
+      <!-- 홈 / 온보딩 화면 -->
+      <section id="homeView" class="home-view">
+        <div class="home-grid">
+
+          <!-- 온보딩 & 빠른 시작 카드 -->
+          <div class="card onboarding-card">
+            <div class="card-badge">마이 나이스리모컨 · 커스텀 에디션</div>
+            <h1>처음 오셨나요? 두 단계면 돼요</h1>
+
+            <div class="step-box">
+              <div class="step-num">1</div>
+              <div class="step-body">
+                <label class="step-title" for="homeOfficeSelect">내 교육청을 고르세요 <span class="muted">(한 번만 하면 기억해요)</span></label>
+                <div class="office-row">
+                  <select id="homeOfficeSelect" class="select-input">
+                    <option value="">-- 17개 시·도교육청 중 선택 --</option>
+                  </select>
+                  <label class="toggle-chip" title="자택 등 학교 밖에서 접속할 때 원격업무포털(EVPN) 사용">
+                    <input type="checkbox" id="homeEvpnCheck" />
+                    <span>교외 원격(EVPN)</span>
+                  </label>
+                </div>
+              </div>
+            </div>
+
+            <div class="step-box">
+              <div class="step-num">2</div>
+              <div class="step-body">
+                <div class="step-title">🔑 업무포털 로그인 후, 위쪽 즐겨찾기 버튼을 눌러 바로 이동하세요</div>
+                <p class="step-desc">
+                  업무포털에서 한 번 로그인하면 나이스·K-에듀파인이 이 앱 안에서 같은 세션으로 열립니다.
+                  경기 외 교육청은 처음 한 번만 업무포털 화면에서 나이스·K-에듀파인을 직접 눌러 열어 주시면 실제 주소를 자동 기억합니다.
+                </p>
+                <div class="quick-launch-row">
+                  <button id="btnHomePortal" class="primary-btn">🔑 업무포털 로그인 열기</button>
+                  <button id="btnHomeNeis" class="secondary-btn">📘 나이스 열기</button>
+                  <button id="btnHomeEdufine" class="secondary-btn">📂 K-에듀파인 열기</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="info-callout">
+              <strong>💡 팁:</strong> 로그인 후 상단 <code>≡</code>(버튼·메뉴 관리)에서 <strong>메뉴 스캔</strong>을 누르면 현재 화면의 메뉴를 모두 읽어 와 <code>☆</code> 버튼 하나로 상단 바에 고정할 수 있어요. <code>◫</code> 버튼으로 <strong>상단 미니 바</strong>로 접어두고 쓰실 수도 있습니다.
+            </div>
+          </div>
+
+          <!-- 우측 커스텀 대시보드 카드 -->
+          <div class="side-stack">
+
+            <!-- 디자인 테마 즉시 전환 카드 -->
+            <div class="card">
+              <div class="card-header-row">
+                <h2>🎨 내 입맛대로 테마 선택</h2>
+                <button id="btnHomeOpenEditor" class="link-btn">버튼 편집 →</button>
+              </div>
+              <div id="homeThemeGrid" class="theme-grid">
+                <!-- 테마 카드 동적 렌더링 -->
+              </div>
+            </div>
+
+            <!-- 로그인 유지 & 빠른 제어 카드 -->
+            <div class="card">
+              <div class="card-header-row">
+                <h2>🛡 로그인·2차인증 자동 유지</h2>
+                <label class="switch">
+                  <input type="checkbox" id="homeKeepAliveToggle" />
+                  <span class="slider"></span>
+                </label>
+              </div>
+              <p class="card-sub" id="homeKeepAliveSummary">
+                프로그램이 켜져 있는 동안(트레이 포함) 남은 시간이 15분 이하일 때 자동으로 [연장]·[예]를 눌러 드립니다.
+              </p>
+              <div class="mini-actions-row">
+                <button id="btnHomeMiniMode" class="outline-btn">◫ 상단 미니 바로 전환</button>
+                <button id="btnHomeAddButton" class="outline-btn">＋ 나만의 버튼 추가</button>
+                <button id="btnHomeSettings" class="outline-btn">⚙ 전체 설정</button>
+              </div>
+            </div>
+
+          </div>
+        </div>
+      </section>
+
+      <!-- 웹뷰가 활성화되었을 때의 배경 안내 (실제 WebContentsView가 이 위를 덮음) -->
+      <section id="webPlaceholder" class="web-placeholder hidden">
+        <div class="placeholder-inner">
+          <div class="spinner"></div>
+          <p>내장 브라우저 화면을 표시하고 있습니다…</p>
+        </div>
+      </section>
+
+    </main>
+  </div>
+
+  <!-- 통합 커스텀 스튜디오 모달 (버튼 편집 / 메뉴 관리 / 환경 설정) -->
+  <div id="modalOverlay" class="modal-overlay hidden">
+    <div class="modal-window">
+      <div class="modal-header">
+        <div class="modal-tabs">
+          <button class="modal-tab active" data-tab="editor">🎨 버튼·그룹 편집</button>
+          <button class="modal-tab" data-tab="menus">≡ 메뉴 스캔 관리</button>
+          <button class="modal-tab" data-tab="settings">⚙ 환경 설정</button>
+        </div>
+        <button id="btnCloseModal" class="modal-close-btn" title="닫기">✕</button>
+      </div>
+
+      <div class="modal-body">
+
+        <!-- TAB 1: 버튼·그룹 편집 스튜디오 -->
+        <div id="tabPanel-editor" class="tab-panel active">
+          <div class="editor-layout">
+
+            <!-- 좌측: 그룹 & 버튼 목록 -->
+            <div class="editor-list-col">
+              <div class="panel-toolbar">
+                <h3>버튼 목록</h3>
+                <div class="panel-toolbar-actions">
+                  <button id="btnNewGroup" class="small-btn">＋ 그룹</button>
+                  <button id="btnNewButton" class="small-btn primary">＋ 새 버튼</button>
+                </div>
+              </div>
+              <div id="editorGroupList" class="editor-group-list">
+                <!-- 그룹별 버튼 목록 동적 렌더링 -->
+              </div>
+            </div>
+
+            <!-- 우측: 버튼 상세 편집기 -->
+            <div class="editor-form-col">
+              <div id="buttonEditorEmpty" class="editor-empty">
+                <p>왼쪽에서 수정할 버튼을 고르거나 <strong>＋ 새 버튼</strong>을 눌러 나만의 바로가기를 추가하세요.</p>
+                <p class="muted">나이스·K-에듀파인 메뉴, 외부 웹사이트(구글 드라이브·학교 홈페이지 등), 내 PC의 프로그램·폴더까지 모두 버튼으로 만들 수 있습니다.</p>
+              </div>
+
+              <form id="buttonEditorForm" class="editor-form hidden">
+                <div class="form-title-row">
+                  <h3 id="editorFormHeading">버튼 편집</h3>
+                  <div class="form-head-actions">
+                    <button type="button" id="btnDuplicateButton" class="small-btn">복제</button>
+                    <button type="button" id="btnDeleteButton" class="small-btn danger">삭제</button>
+                  </div>
+                </div>
+
+                <input type="hidden" id="editBtnId" />
+
+                <div class="form-row two-col">
+                  <div class="field">
+                    <label for="editBtnLabel">버튼 이름 *</label>
+                    <input id="editBtnLabel" type="text" required placeholder="예: 출결, 품의, 학급폴더" />
+                  </div>
+                  <div class="field">
+                    <label for="editBtnIcon">아이콘 (이모지 선택 또는 비우기)</label>
+                    <div class="icon-input-row">
+                      <input id="editBtnIcon" type="text" placeholder="예: 📅" maxlength="4" />
+                      <div class="emoji-quick" id="emojiQuickPick">
+                        <button type="button" data-emoji="">없음</button>
+                        <button type="button" data-emoji="📅">📅</button>
+                        <button type="button" data-emoji="📝">📝</button>
+                        <button type="button" data-emoji="☁️">☁️</button>
+                        <button type="button" data-emoji="📂">📂</button>
+                        <button type="button" data-emoji="⭐">⭐</button>
+                        <button type="button" data-emoji="🚀">🚀</button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="form-row two-col">
+                  <div class="field">
+                    <label for="editBtnGroup">소속 그룹</label>
+                    <select id="editBtnGroup"></select>
+                  </div>
+                  <div class="field">
+                    <label for="editBtnType">버튼 동작 종류</label>
+                    <select id="editBtnType">
+                      <option value="neis-menu">나이스(NEIS) 메뉴 바로가기</option>
+                      <option value="edufine-menu">K-에듀파인 메뉴 바로가기</option>
+                      <option value="tool-placeholder">내장 도구 버튼 (연결 대기 / 링크·앱 지정)</option>
+                      <option value="portal">업무포털 열기</option>
+                      <option value="web-inapp">웹사이트 (앱 내장 탭으로 열기)</option>
+                      <option value="web-external">웹사이트 (기본 브라우저로 열기)</option>
+                      <option value="local-app">내 PC 프로그램 / 파일 / 폴더 열기</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div class="field">
+                  <label>버튼 색상</label>
+                  <div id="editBtnColorSwatches" class="color-swatches"></div>
+                </div>
+
+                <!-- 타입별 상세 필드: 나이스/에듀파인 메뉴 -->
+                <div id="fieldsMenu" class="conditional-fields">
+                  <div class="form-row two-col">
+                    <div class="field">
+                      <label for="editBtnMenuId">메뉴 ID (선택)</label>
+                      <input id="editBtnMenuId" type="text" placeholder="메뉴 스캔 시 자동 입력 또는 직접 입력" />
+                    </div>
+                    <div class="field">
+                      <label for="editBtnKeywords">메뉴 탐색 키워드 (쉼표로 구분)</label>
+                      <input id="editBtnKeywords" type="text" placeholder="예: 일일출결관리, 출결관리, 출결" />
+                    </div>
+                  </div>
+                  <label class="checkbox-line">
+                    <input type="checkbox" id="editBtnAutoSearch" />
+                    <span>메뉴가 열린 뒤 [조회] 버튼이 보이면 자동으로 한 번 누르기</span>
+                  </label>
+                </div>
+
+                <!-- 타입별 상세 필드: 웹 URL -->
+                <div id="fieldsUrl" class="conditional-fields hidden">
+                  <div class="field">
+                    <label for="editBtnUrl" id="editBtnUrlLabel">웹 주소 (URL)</label>
+                    <input id="editBtnUrl" type="text" placeholder="https://..." />
+                  </div>
+                </div>
+
+                <!-- 타입별 상세 필드: 로컬 앱/폴더 -->
+                <div id="fieldsLocal" class="conditional-fields hidden">
+                  <div class="field">
+                    <label for="editBtnLocalPath">프로그램 / 파일 / 폴더 경로</label>
+                    <div class="path-picker-row">
+                      <input id="editBtnLocalPath" type="text" placeholder="예: C:\Users\...\학급문서 또는 notepad.exe" />
+                      <button type="button" id="btnPickFile" class="small-btn">파일 찾기</button>
+                      <button type="button" id="btnPickFolder" class="small-btn">폴더 찾기</button>
+                    </div>
+                  </div>
+                </div>
+
+                <label class="checkbox-line">
+                  <input type="checkbox" id="editBtnEnabled" checked />
+                  <span>상단 리모컨 바에 표시하기</span>
+                </label>
+
+                <div class="form-footer">
+                  <button type="submit" class="primary-btn">저장하기</button>
+                </div>
+              </form>
+            </div>
+
+          </div>
+        </div>
+
+        <!-- TAB 2: 메뉴 스캔 관리 -->
+        <div id="tabPanel-menus" class="tab-panel">
+          <div class="menu-mgr-top">
+            <div class="menu-mgr-filters">
+              <button class="filter-pill active" data-service="neis">📘 나이스 메뉴</button>
+              <button class="filter-pill" data-service="edufine">📂 K-에듀파인 메뉴</button>
+              <input id="menuSearchInput" type="text" class="search-input" placeholder="메뉴 이름 또는 ID 검색..." />
+            </div>
+            <button id="btnModalScanNow" class="primary-btn small">🔍 현재 열린 화면 스캔</button>
+          </div>
+
+          <p class="muted-note">
+            업무포털 로그인 후 나이스 또는 K-에듀파인 화면을 열어둔 상태에서 <strong>현재 열린 화면 스캔</strong>을 누르면 메뉴 목록을 읽어옵니다.
+            원하는 메뉴 옆의 <strong>☆ 상단 바에 추가</strong>를 눌러 바로 버튼으로 만드세요.
+          </p>
+
+          <div id="discoveredMenuList" class="discovered-menu-grid">
+            <!-- 스캔된 메뉴 렌더링 -->
+          </div>
+        </div>
+
+        <!-- TAB 3: 환경 설정 -->
+        <div id="tabPanel-settings" class="tab-panel">
+          <div class="settings-sections">
+
+            <div class="settings-card">
+              <h3>🏫 교육청 및 접속 주소</h3>
+              <div class="form-row two-col">
+                <div class="field">
+                  <label for="setOfficeSelect">소속 교육청 (17개 시·도)</label>
+                  <select id="setOfficeSelect">
+                    <option value="">-- 선택 --</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label>접속 환경</label>
+                  <label class="checkbox-line" style="margin-top: 8px;">
+                    <input type="checkbox" id="setUseEvpn" />
+                    <span>교외 원격업무포털(EVPN) 주소를 기본으로 사용</span>
+                  </label>
+                </div>
+              </div>
+
+              <div class="form-row two-col">
+                <div class="field">
+                  <label for="setUrlPortal">업무포털 주소 (비우면 교육청 기본값)</label>
+                  <input id="setUrlPortal" type="text" placeholder="자동 기본값 사용" />
+                </div>
+                <div class="field">
+                  <label for="setUrlNeis">나이스 주소 (자동 학습됨)</label>
+                  <input id="setUrlNeis" type="text" placeholder="자동 기본값 사용" />
+                </div>
+              </div>
+              <div class="form-row two-col">
+                <div class="field">
+                  <label for="setUrlEdufine">K-에듀파인 주소 (자동 학습됨)</label>
+                  <input id="setUrlEdufine" type="text" placeholder="자동 기본값 사용" />
+                </div>
+                <div class="field">
+                  <label for="setUrlEvpn">원격업무포털(EVPN) 주소</label>
+                  <input id="setUrlEvpn" type="text" placeholder="자동 기본값 사용" />
+                </div>
+              </div>
+            </div>
+
+            <div class="settings-card">
+              <h3>🎨 화면 테마 및 창 동작</h3>
+              <div class="form-row two-col">
+                <div class="field">
+                  <label for="setTheme">디자인 테마</label>
+                  <select id="setTheme"></select>
+                </div>
+                <div class="field">
+                  <label for="setButtonSize">버튼 크기</label>
+                  <select id="setButtonSize">
+                    <option value="compact">작게 (더 많은 버튼 표시)</option>
+                    <option value="normal">보통 (권장)</option>
+                    <option value="large">크게 (눈이 편한 크기)</option>
+                  </select>
+                </div>
+              </div>
+              <div class="form-row two-col">
+                <div class="field">
+                  <label for="setStartMode">앱 시작 시 화면 형태</label>
+                  <select id="setStartMode">
+                    <option value="expanded">큰 화면으로 시작</option>
+                    <option value="mini">상단 미니 바로 시작</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label>창 옵션</label>
+                  <label class="checkbox-line" style="margin-top: 6px;">
+                    <input type="checkbox" id="setAlwaysOnTop" />
+                    <span>미니 바·접기 모드에서 항상 다른 창 위에 고정</span>
+                  </label>
+                  <label class="checkbox-line">
+                    <input type="checkbox" id="setMinimizeToTray" />
+                    <span>닫기(✕) 클릭 시 트레이로 숨겨 로그인 유지 계속 실행</span>
+                  </label>
+                </div>
+              </div>
+            </div>
+
+            <div class="settings-card">
+              <h3>🛡 로그인 및 2차인증 자동 연장</h3>
+              <label class="checkbox-line">
+                <input type="checkbox" id="setKeepAliveEnabled" />
+                <span><strong>로그인 유지 자동 연장 켜기</strong> (자리를 비울 때는 Windows 잠금 ⊞+L을 권장합니다)</span>
+              </label>
+              <label class="checkbox-line">
+                <input type="checkbox" id="setKeepAliveAutoConfirm" />
+                <span>연장 확인창 / 2차인증 연장 팝업이 떠 있으면 자동으로 [연장]·[예] 누르기</span>
+              </label>
+              <div class="form-row two-col" style="margin-top: 10px;">
+                <div class="field">
+                  <label for="setThresholdMin">남은 시간 연장 기준 (분 이하일 때 연장)</label>
+                  <input id="setThresholdMin" type="number" min="1" max="60" />
+                </div>
+                <div class="field">
+                  <label for="setFallbackMin">시간 표시 못 읽을 때 주기적 연장 (분)</label>
+                  <input id="setFallbackMin" type="number" min="5" max="60" />
+                </div>
+              </div>
+            </div>
+
+            <div class="settings-card">
+              <h3>💾 내 설정 백업 및 복원</h3>
+              <p class="muted-note">버튼 구성, 그룹, 테마, 교육청 설정을 JSON 파일로 저장해 다른 PC에서도 똑같이 불러올 수 있습니다.</p>
+              <div class="backup-row">
+                <button id="btnExportConfig" class="outline-btn">📤 설정 내보내기 (JSON)</button>
+                <button id="btnImportConfig" class="outline-btn">📥 설정 불러오기 (JSON)</button>
+                <button id="btnResetConfig" class="small-btn danger">↺ 기본값 초기화</button>
+              </div>
+            </div>
+
+          </div>
+        </div>
+
+      </div>
+    </div>
+  </div>
+
+  <!-- 토스트 알림 -->
+  <div id="toastContainer" class="toast-container"></div>
+
+  <script src="./renderer.js"></script>
+</body>
+</html>

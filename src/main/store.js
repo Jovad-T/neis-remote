@@ -1,0 +1,181 @@
+const fs = require('fs');
+const path = require('path');
+const { DEFAULT_CONFIG } = require('../data/defaults');
+
+function deepClone(obj) {
+  return JSON.parse(JSON.stringify(obj));
+}
+
+/**
+ * 이전 버전 설정 → 최신 기본 버튼 프리셋 반영 (사용자가 추가한 버튼·그룹은 그대로 유지)
+ */
+const RETIRED_DEFAULT_IDS = ['btn-custom-gdrive', 'btn-custom-docs'];
+
+function migrateConfig(saved) {
+  if (!saved || typeof saved !== 'object') return saved;
+  const fromVersion = Number(saved.version) || 1;
+  if (fromVersion >= DEFAULT_CONFIG.version) return saved;
+
+  const next = { ...saved };
+  const defaultsById = new Map(DEFAULT_CONFIG.buttons.map((b) => [b.id, b]));
+
+  if (Array.isArray(saved.buttons)) {
+    const kept = saved.buttons
+      .filter((b) => !RETIRED_DEFAULT_IDS.includes(b.id))
+      .map((b) => {
+        const def = defaultsById.get(b.id);
+        if (!def) return b;
+        // 기본 버튼은 메뉴 키워드·색상을 최신 프리셋으로, 이름·표시여부·메뉴ID는 사용자 값 유지
+        return {
+          ...def,
+          label: b.label || def.label,
+          enabled: b.enabled !== false,
+          menuId: b.menuId || def.menuId || '',
+          groupId: b.groupId || def.groupId,
+        };
+      });
+    const existingIds = new Set(kept.map((b) => b.id));
+    for (const def of DEFAULT_CONFIG.buttons) {
+      if (!existingIds.has(def.id)) kept.push(deepClone(def));
+    }
+    next.buttons = kept;
+  }
+
+  if (Array.isArray(saved.groups)) {
+    const defaultGroups = new Map(DEFAULT_CONFIG.groups.map((g) => [g.id, g]));
+    const updatedGroups = saved.groups.map((g) => (defaultGroups.has(g.id) ? { ...defaultGroups.get(g.id) } : g));
+    const existingGroupIds = new Set(updatedGroups.map((g) => g.id));
+    // 새로 추가된 기본 그룹(예: grp-tools)을 기본 위치(grp-edufine 바로 뒤)에 삽입
+    for (const defGrp of DEFAULT_CONFIG.groups) {
+      if (!existingGroupIds.has(defGrp.id)) {
+        const eduIdx = updatedGroups.findIndex((g) => g.id === 'grp-edufine');
+        if (defGrp.id === 'grp-tools' && eduIdx !== -1) {
+          updatedGroups.splice(eduIdx + 1, 0, deepClone(defGrp));
+        } else {
+          updatedGroups.push(deepClone(defGrp));
+        }
+      }
+    }
+    next.groups = updatedGroups;
+  }
+
+  next.version = DEFAULT_CONFIG.version;
+  return next;
+}
+
+function mergeConfig(defaults, saved) {
+  if (!saved || typeof saved !== 'object') return deepClone(defaults);
+  const result = deepClone(defaults);
+
+  for (const key of Object.keys(saved)) {
+    if (key === 'keepAlive' || key === 'windowBounds' || key === 'learnedUrls' || key === 'discoveredMenus') {
+      result[key] = Object.assign({}, result[key], saved[key]);
+    } else if (saved[key] !== undefined) {
+      result[key] = saved[key];
+    }
+  }
+  return result;
+}
+
+class ConfigStore {
+  constructor(userDataPath) {
+    this.filePath = path.join(userDataPath, 'my-neis-remote-config.json');
+    this.config = this.load();
+  }
+
+  load() {
+    try {
+      if (fs.existsSync(this.filePath)) {
+        const raw = fs.readFileSync(this.filePath, 'utf8');
+        const parsed = JSON.parse(raw);
+        const migrated = migrateConfig(parsed);
+        const merged = mergeConfig(DEFAULT_CONFIG, migrated);
+        if (migrated !== parsed) {
+          this.config = merged;
+          this.save();
+        }
+        return merged;
+      }
+    } catch (err) {
+      console.error('[ConfigStore] Failed to load config:', err);
+    }
+    return deepClone(DEFAULT_CONFIG);
+  }
+
+  save() {
+    try {
+      const dir = path.dirname(this.filePath);
+      if (!fs.existsSync(dir)) {
+        fs.mkdirSync(dir, { recursive: true });
+      }
+      const tempPath = `${this.filePath}.tmp`;
+      fs.writeFileSync(tempPath, JSON.stringify(this.config, null, 2), 'utf8');
+      fs.renameSync(tempPath, this.filePath);
+      return true;
+    } catch (err) {
+      console.error('[ConfigStore] Failed to save config:', err);
+      return false;
+    }
+  }
+
+  getAll() {
+    return this.config;
+  }
+
+  update(patch) {
+    this.config = mergeConfig(this.config, patch);
+    this.save();
+    return this.config;
+  }
+
+  setLearnedUrl(officeCode, service, url) {
+    if (!officeCode || !service || !url) return;
+    if (!this.config.learnedUrls[officeCode]) {
+      this.config.learnedUrls[officeCode] = {};
+    }
+    this.config.learnedUrls[officeCode][service] = url;
+    this.save();
+  }
+
+  saveDiscoveredMenus(service, menus) {
+    if (!service || !Array.isArray(menus)) return;
+    const existing = this.config.discoveredMenus[service] || [];
+    const byKey = new Map();
+    for (const m of existing) {
+      const k = (m.menuId || m.title || '').trim();
+      if (k) byKey.set(k, m);
+    }
+    for (const m of menus) {
+      const k = (m.menuId || m.title || '').trim();
+      if (k) byKey.set(k, m);
+    }
+    this.config.discoveredMenus[service] = Array.from(byKey.values()).slice(0, 600);
+    this.save();
+  }
+
+  exportToFile(targetPath) {
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      app: 'my-neis-remote',
+      config: this.config,
+    };
+    fs.writeFileSync(targetPath, JSON.stringify(payload, null, 2), 'utf8');
+  }
+
+  importFromFile(sourcePath) {
+    const raw = fs.readFileSync(sourcePath, 'utf8');
+    const parsed = JSON.parse(raw);
+    const incoming = migrateConfig(parsed.config || parsed);
+    this.config = mergeConfig(DEFAULT_CONFIG, incoming);
+    this.save();
+    return this.config;
+  }
+
+  resetDefaults() {
+    this.config = deepClone(DEFAULT_CONFIG);
+    this.save();
+    return this.config;
+  }
+}
+
+module.exports = { ConfigStore };

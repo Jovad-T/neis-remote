@@ -1,0 +1,1042 @@
+/* global neisRemote */
+
+const state = {
+  config: null,
+  offices: [],
+  colorPresets: [],
+  themes: [],
+  windowMode: 'expanded',
+  powerBarOpen: false,
+  activeTabId: null,
+  tabs: [],
+  keepAliveStatus: null,
+  isMaximized: false,
+
+  // 모달 & 편집기 UI 상태
+  modalOpen: false,
+  modalTab: 'editor', // 'editor' | 'menus' | 'settings'
+  selectedButtonId: null,
+  selectedColorId: 'sky',
+  menuFilterService: 'neis',
+  menuSearchQuery: '',
+};
+
+// DOM 참조 헬퍼
+const $ = (id) => document.getElementById(id);
+
+function showToast(message, type = 'info') {
+  const container = $('toastContainer');
+  const el = document.createElement('div');
+  el.className = `toast ${type}`;
+  el.textContent = message;
+  container.appendChild(el);
+  setTimeout(() => {
+    el.style.opacity = '0';
+    el.style.transition = 'opacity 0.25s';
+    setTimeout(() => el.remove(), 260);
+  }, 3400);
+}
+
+function shadeHex(hex, amount) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex || '');
+  if (!m) return hex;
+  const num = parseInt(m[1], 16);
+  const clamp = (v) => Math.max(0, Math.min(255, v));
+  const r = clamp((num >> 16) + amount);
+  const g = clamp(((num >> 8) & 0xff) + amount);
+  const b = clamp((num & 0xff) + amount);
+  return `#${((r << 16) | (g << 8) | b).toString(16).padStart(6, '0')}`;
+}
+
+function getPresetById(colorId) {
+  // 참고 저장소처럼 '#9bb8ff' 같은 직접 색상값도 지원
+  if (typeof colorId === 'string' && colorId.startsWith('#')) {
+    return {
+      id: colorId,
+      bg: colorId,
+      darkBg: shadeHex(colorId, -90),
+      text: '#0f172a',
+      darkText: '#f8fafc',
+    };
+  }
+  return state.colorPresets.find((c) => c.id === colorId) || state.colorPresets[0] || {
+    id: 'sky', bg: '#93c5fd', darkBg: '#1d4ed8', text: '#0f172a', darkText: '#eff6ff',
+  };
+}
+
+function getTypeLabel(type) {
+  const map = {
+    'neis-menu': '나이스',
+    'edufine-menu': '에듀파인',
+    'tool-placeholder': '내장 도구',
+    portal: '업무포털',
+    'web-inapp': '웹(내장)',
+    'web-external': '웹(외부)',
+    'local-app': 'PC 실행',
+  };
+  return map[type] || type;
+}
+
+function formatSeconds(sec) {
+  if (typeof sec !== 'number' || sec < 0) return null;
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return `${m}:${String(s).padStart(2, '0')}`;
+}
+
+/* ==========================================================================
+   렌더링 함수들
+   ========================================================================== */
+
+function applyBodyAttributes() {
+  const cfg = state.config;
+  if (!cfg) return;
+  document.body.dataset.theme = cfg.theme || 'cartoon';
+  document.body.dataset.size = cfg.buttonSize || 'normal';
+  document.body.dataset.mode = state.windowMode || 'expanded';
+  document.body.dataset.powerbar = state.powerBarOpen ? 'open' : 'closed';
+
+  const isFold = state.windowMode === 'fold';
+  $('foldShell').classList.toggle('hidden', !isFold);
+  $('appShell').classList.toggle('hidden', isFold);
+  $('powerBar').classList.toggle('hidden', !state.powerBarOpen || isFold || state.modalOpen);
+}
+
+const POWER_SVG = `<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.5v8.5" /><path d="M17.6 5.6a8.5 8.5 0 1 1-11.2 0" /></svg>`;
+const CHECK_SVG = `<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="5 13 10 18 19 7" /></svg>`;
+
+function renderPowerBar() {
+  const cfg = state.config;
+  if (!cfg) return;
+
+  const sel = $('powerOfficeSelect');
+  if (sel.options.length <= 1) {
+    for (const o of state.offices) {
+      const opt = document.createElement('option');
+      opt.value = o.code;
+      opt.textContent = `${o.shortName} (${o.name})`;
+      sel.appendChild(opt);
+    }
+  }
+  sel.value = cfg.officeCode || '';
+  $('powerEvpnCheck').checked = Boolean(cfg.useEvpn);
+  $('powerLoginText').textContent = cfg.useEvpn ? '원격업무포털(EVPN) 로그인' : '업무포털 로그인';
+}
+
+function renderToolbar() {
+  const cfg = state.config;
+  if (!cfg) return;
+
+  // 좌측 전원 버튼 (클릭 시 교육청 선택 & 업무포털 로그인 바 토글)
+  const hasPortalOpen = state.tabs.some((t) => t.key === 'portal' || t.key === 'neis' || t.key === 'edufine');
+  const office = state.offices.find((o) => o.code === cfg.officeCode);
+  const portalBtn = $('btnPortalStatus');
+  portalBtn.classList.toggle('needs-setup', !cfg.officeCode && !state.powerBarOpen);
+  portalBtn.classList.toggle('is-active', hasPortalOpen && !state.powerBarOpen);
+  portalBtn.classList.toggle('drawer-open', state.powerBarOpen);
+  $('portalCircleIcon').innerHTML = (hasPortalOpen && !state.powerBarOpen) ? CHECK_SVG : POWER_SVG;
+  portalBtn.title = office
+    ? `전원 버튼 · 현재 ${office.shortName}${cfg.useEvpn ? '(EVPN)' : ''} — 클릭하여 교육청 변경 / 업무포털 로그인`
+    : '전원 버튼 — 클릭하여 내 교육청 선택 및 업무포털 로그인';
+
+  renderPowerBar();
+
+  // 중앙 그룹 + 커스텀 버튼 렌더링
+  const container = $('toolbarButtons');
+  container.innerHTML = '';
+
+  const isDark = cfg.theme === 'dark';
+  const groups = cfg.groups || [];
+  const allButtons = cfg.buttons || [];
+
+  groups.forEach((group, idx) => {
+    const groupBtns = allButtons.filter((b) => b.groupId === group.id && b.enabled !== false);
+    if (groupBtns.length === 0) return;
+
+    if (idx > 0 || container.children.length > 0) {
+      const dot = document.createElement('span');
+      dot.className = 'group-dot';
+      dot.style.background = group.dotColor || '#3b82f6';
+      dot.title = group.name;
+      container.appendChild(dot);
+    }
+
+    for (const btn of groupBtns) {
+      const preset = getPresetById(btn.color);
+      const pill = document.createElement('button');
+      pill.className = 'remote-pill';
+      pill.style.background = isDark ? preset.darkBg : preset.bg;
+      pill.style.color = isDark ? preset.darkText : preset.text;
+      pill.title = `${btn.label} (${getTypeLabel(btn.type)}) — Shift+클릭: 기본 브라우저로 열기`;
+
+      if (btn.icon) {
+        const ic = document.createElement('span');
+        ic.className = 'pill-icon';
+        ic.textContent = btn.icon;
+        pill.appendChild(ic);
+      }
+      const lbl = document.createElement('span');
+      lbl.textContent = btn.label;
+      pill.appendChild(lbl);
+
+      pill.addEventListener('click', (ev) => {
+        neisRemote.triggerButton(btn.id, { shift: Boolean(ev.shiftKey) });
+      });
+      container.appendChild(pill);
+    }
+  });
+
+  // 우측 로그인 유지 상태
+  const kaEnabled = Boolean(cfg.keepAlive && cfg.keepAlive.enabled);
+  const kaDot = $('toolbarKaDot');
+  const foldDot = $('foldKeepAliveDot');
+  kaDot.classList.toggle('off', !kaEnabled);
+  foldDot.style.background = kaEnabled ? '#10b981' : '#94a3b8';
+
+  const remText = state.keepAliveStatus ? formatSeconds(state.keepAliveStatus.remainingSeconds) : null;
+  $('toolbarKaText').textContent = !kaEnabled ? '유지 꺼짐' : (remText ? remText : '유지 ON');
+
+  // 미니/큰화면 토글 버튼 표시
+  $('btnToggleMini').title = state.windowMode === 'mini' ? '큰 화면으로 펼치기' : '상단 미니 바로 전환';
+  $('btnWinMax').textContent = state.isMaximized ? '❐' : '□';
+}
+
+function renderSubBarAndContent() {
+  const isExpanded = state.windowMode === 'expanded';
+  const hasActiveTab = Boolean(state.activeTabId);
+
+  $('subBar').classList.toggle('hidden', !isExpanded || !hasActiveTab);
+  $('homeView').classList.toggle('hidden', !isExpanded || hasActiveTab);
+  $('webPlaceholder').classList.toggle('hidden', !isExpanded || !hasActiveTab);
+
+  if (!hasActiveTab) return;
+
+  const activeTab = state.tabs.find((t) => t.id === state.activeTabId);
+  $('btnNavBack').disabled = !activeTab || !activeTab.canGoBack;
+  $('btnNavForward').disabled = !activeTab || !activeTab.canGoForward;
+
+  if (activeTab && document.activeElement !== $('urlInput')) {
+    $('urlInput').value = activeTab.url || '';
+  }
+
+  const strip = $('tabStrip');
+  strip.innerHTML = '';
+  for (const tab of state.tabs) {
+    const el = document.createElement('div');
+    el.className = `browser-tab${tab.id === state.activeTabId ? ' active' : ''}`;
+    el.addEventListener('click', () => neisRemote.tabAction('switch', tab.id));
+
+    const label = document.createElement('span');
+    label.textContent = `${tab.isLoading ? '⏳ ' : ''}${tab.title}`;
+    el.appendChild(label);
+
+    const closeBtn = document.createElement('button');
+    closeBtn.className = 'tab-close';
+    closeBtn.textContent = '×';
+    closeBtn.title = '탭 닫기';
+    closeBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      neisRemote.tabAction('close', tab.id);
+    });
+    el.appendChild(closeBtn);
+
+    strip.appendChild(el);
+  }
+}
+
+function renderHomeDashboard() {
+  const cfg = state.config;
+  if (!cfg) return;
+
+  // 교육청 드롭다운 동기화
+  const sel = $('homeOfficeSelect');
+  if (sel.options.length <= 1) {
+    for (const o of state.offices) {
+      const opt = document.createElement('option');
+      opt.value = o.code;
+      opt.textContent = o.name;
+      sel.appendChild(opt);
+    }
+  }
+  sel.value = cfg.officeCode || '';
+  $('homeEvpnCheck').checked = Boolean(cfg.useEvpn);
+
+  // 테마 카드 렌더링
+  const grid = $('homeThemeGrid');
+  grid.innerHTML = '';
+  for (const theme of state.themes) {
+    const card = document.createElement('button');
+    card.className = `theme-card${cfg.theme === theme.id ? ' active' : ''}`;
+    card.innerHTML = `<strong>${theme.name}</strong><span>${theme.description}</span>`;
+    card.addEventListener('click', () => {
+      neisRemote.updateConfig({ theme: theme.id });
+    });
+    grid.appendChild(card);
+  }
+
+  // 로그인 유지 상태
+  const ka = cfg.keepAlive || {};
+  $('homeKeepAliveToggle').checked = Boolean(ka.enabled);
+  const kaStat = state.keepAliveStatus || {};
+  let summary = `남은 시간이 ${ka.thresholdMinutes || 15}분 이하일 때 자동으로 [연장]·[예]를 누르며, 시간을 못 읽는 화면에서도 ${ka.fallbackIntervalMinutes || 20}분마다 연장합니다.`;
+  if (kaStat.lastExtendedAt) {
+    const t = new Date(kaStat.lastExtendedAt).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' });
+    summary += ` (최근 연장: ${t}, 총 ${kaStat.extendCount}회)`;
+  }
+  $('homeKeepAliveSummary').textContent = summary;
+}
+
+/* ==========================================================================
+   통합 모달 (버튼·그룹 편집 / 메뉴 스캔 관리 / 환경 설정)
+   ========================================================================== */
+
+async function openModal(tabName = 'editor', selectBtnId = null) {
+  state.modalOpen = true;
+  state.modalTab = tabName;
+  if (selectBtnId) state.selectedButtonId = selectBtnId;
+
+  await neisRemote.setModalOpen(true);
+  $('modalOverlay').classList.remove('hidden');
+  switchModalTab(tabName);
+}
+
+async function closeModal() {
+  state.modalOpen = false;
+  $('modalOverlay').classList.add('hidden');
+  await neisRemote.setModalOpen(false);
+}
+
+function switchModalTab(tabName) {
+  state.modalTab = tabName;
+  document.querySelectorAll('.modal-tab').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.tab === tabName);
+  });
+  document.querySelectorAll('.tab-panel').forEach((panel) => {
+    panel.classList.toggle('active', panel.id === `tabPanel-${tabName}`);
+  });
+
+  if (tabName === 'editor') renderEditorPanel();
+  if (tabName === 'menus') renderMenuManagerPanel();
+  if (tabName === 'settings') renderSettingsPanel();
+}
+
+/* --- TAB 1: 버튼·그룹 편집 --- */
+
+function renderEditorPanel() {
+  const cfg = state.config;
+  if (!cfg) return;
+
+  const listEl = $('editorGroupList');
+  listEl.innerHTML = '';
+
+  const groups = cfg.groups || [];
+  const buttons = cfg.buttons || [];
+
+  groups.forEach((group, gIdx) => {
+    const block = document.createElement('div');
+    block.className = 'group-block';
+
+    const head = document.createElement('div');
+    head.className = 'group-block-head';
+
+    const left = document.createElement('div');
+    left.className = 'g-left';
+    const dot = document.createElement('span');
+    dot.className = 'group-color-dot';
+    dot.style.background = group.dotColor || '#3b82f6';
+    const nameSpan = document.createElement('span');
+    nameSpan.textContent = group.name;
+    left.append(dot, nameSpan);
+
+    const actions = document.createElement('div');
+    actions.className = 'group-head-btns';
+
+    const btnRename = document.createElement('button');
+    btnRename.className = 'tiny-icon-btn';
+    btnRename.textContent = '✎';
+    btnRename.title = '그룹 이름 변경';
+    btnRename.addEventListener('click', () => {
+      const next = window.prompt('새 그룹 이름을 입력하세요:', group.name);
+      if (!next || !next.trim()) return;
+      const nextGroups = groups.map((g) => (g.id === group.id ? { ...g, name: next.trim() } : g));
+      neisRemote.updateConfig({ groups: nextGroups });
+    });
+
+    const btnUp = document.createElement('button');
+    btnUp.className = 'tiny-icon-btn';
+    btnUp.textContent = '▲';
+    btnUp.title = '그룹 위로';
+    btnUp.disabled = gIdx === 0;
+    btnUp.addEventListener('click', () => moveGroup(gIdx, -1));
+
+    const btnDown = document.createElement('button');
+    btnDown.className = 'tiny-icon-btn';
+    btnDown.textContent = '▼';
+    btnDown.title = '그룹 아래로';
+    btnDown.disabled = gIdx === groups.length - 1;
+    btnDown.addEventListener('click', () => moveGroup(gIdx, 1));
+
+    const btnDel = document.createElement('button');
+    btnDel.className = 'tiny-icon-btn';
+    btnDel.textContent = '✕';
+    btnDel.title = '그룹 삭제';
+    btnDel.disabled = groups.length <= 1;
+    btnDel.addEventListener('click', () => {
+      if (!window.confirm(`"${group.name}" 그룹과 소속 버튼을 삭제할까요?`)) return;
+      const nextGroups = groups.filter((g) => g.id !== group.id);
+      const nextButtons = buttons.filter((b) => b.groupId !== group.id);
+      if (state.selectedButtonId && !nextButtons.some((b) => b.id === state.selectedButtonId)) {
+        state.selectedButtonId = null;
+      }
+      neisRemote.updateConfig({ groups: nextGroups, buttons: nextButtons });
+    });
+
+    actions.append(btnRename, btnUp, btnDown, btnDel);
+    head.append(left, actions);
+    block.appendChild(head);
+
+    const gButtons = buttons.filter((b) => b.groupId === group.id);
+    if (gButtons.length === 0) {
+      const empty = document.createElement('div');
+      empty.style.cssText = 'padding: 10px; font-size: 11.5px; color: var(--text-muted); text-align: center;';
+      empty.textContent = '버튼이 없습니다';
+      block.appendChild(empty);
+    } else {
+      gButtons.forEach((btn, bIdx) => {
+        const preset = getPresetById(btn.color);
+        const item = document.createElement('div');
+        item.className = `editor-btn-item${state.selectedButtonId === btn.id ? ' selected' : ''}${btn.enabled === false ? ' disabled-btn' : ''}`;
+        item.addEventListener('click', () => {
+          state.selectedButtonId = btn.id;
+          renderEditorPanel();
+        });
+
+        const itemLeft = document.createElement('div');
+        itemLeft.className = 'item-left';
+        const sw = document.createElement('span');
+        sw.className = 'item-swatch';
+        sw.style.background = preset.bg;
+        const lbl = document.createElement('span');
+        lbl.textContent = `${btn.icon ? `${btn.icon} ` : ''}${btn.label}`;
+        const tag = document.createElement('span');
+        tag.className = 'item-type-tag';
+        tag.textContent = btn.url && (btn.type === 'neis-menu' || btn.type === 'edufine-menu')
+          ? `${getTypeLabel(btn.type)}·링크`
+          : getTypeLabel(btn.type);
+        itemLeft.append(sw, lbl, tag);
+
+        const itemRight = document.createElement('div');
+        itemRight.className = 'group-head-btns';
+
+        const upB = document.createElement('button');
+        upB.className = 'tiny-icon-btn';
+        upB.textContent = '▲';
+        upB.disabled = bIdx === 0;
+        upB.addEventListener('click', (e) => {
+          e.stopPropagation();
+          moveButtonInGroup(group.id, btn.id, -1);
+        });
+
+        const downB = document.createElement('button');
+        downB.className = 'tiny-icon-btn';
+        downB.textContent = '▼';
+        downB.disabled = bIdx === gButtons.length - 1;
+        downB.addEventListener('click', (e) => {
+          e.stopPropagation();
+          moveButtonInGroup(group.id, btn.id, 1);
+        });
+
+        itemRight.append(upB, downB);
+        item.append(itemLeft, itemRight);
+        block.appendChild(item);
+      });
+    }
+
+    listEl.appendChild(block);
+  });
+
+  renderButtonForm();
+}
+
+function moveGroup(idx, delta) {
+  const groups = [...(state.config.groups || [])];
+  const target = idx + delta;
+  if (target < 0 || target >= groups.length) return;
+  [groups[idx], groups[target]] = [groups[target], groups[idx]];
+  neisRemote.updateConfig({ groups });
+}
+
+function moveButtonInGroup(groupId, btnId, delta) {
+  const all = [...(state.config.buttons || [])];
+  const indices = all
+    .map((b, i) => (b.groupId === groupId ? i : -1))
+    .filter((i) => i !== -1);
+  const pos = indices.findIndex((i) => all[i].id === btnId);
+  const targetPos = pos + delta;
+  if (pos === -1 || targetPos < 0 || targetPos >= indices.length) return;
+  const idxA = indices[pos];
+  const idxB = indices[targetPos];
+  [all[idxA], all[idxB]] = [all[idxB], all[idxA]];
+  neisRemote.updateConfig({ buttons: all });
+}
+
+function renderButtonForm() {
+  const cfg = state.config;
+  const form = $('buttonEditorForm');
+  const empty = $('buttonEditorEmpty');
+
+  const btn = (cfg.buttons || []).find((b) => b.id === state.selectedButtonId);
+  if (!btn) {
+    form.classList.add('hidden');
+    empty.classList.remove('hidden');
+    return;
+  }
+
+  empty.classList.add('hidden');
+  form.classList.remove('hidden');
+
+  $('editorFormHeading').textContent = `버튼 편집 · ${btn.label}`;
+  $('editBtnId').value = btn.id;
+  $('editBtnLabel').value = btn.label || '';
+  $('editBtnIcon').value = btn.icon || '';
+
+  const grpSelect = $('editBtnGroup');
+  grpSelect.innerHTML = '';
+  for (const g of cfg.groups || []) {
+    const opt = document.createElement('option');
+    opt.value = g.id;
+    opt.textContent = g.name;
+    grpSelect.appendChild(opt);
+  }
+  grpSelect.value = btn.groupId || (cfg.groups[0] && cfg.groups[0].id);
+
+  $('editBtnType').value = btn.type || 'neis-menu';
+  state.selectedColorId = btn.color || 'sky';
+  renderColorSwatches();
+
+  $('editBtnMenuId').value = btn.menuId || '';
+  $('editBtnKeywords').value = Array.isArray(btn.keywords) ? btn.keywords.join(', ') : '';
+  $('editBtnAutoSearch').checked = Boolean(btn.autoClickSearch);
+  $('editBtnUrl').value = btn.url || '';
+  $('editBtnLocalPath').value = btn.localPath || '';
+  $('editBtnEnabled').checked = btn.enabled !== false;
+
+  updateConditionalFormFields();
+}
+
+function renderColorSwatches() {
+  const wrap = $('editBtnColorSwatches');
+  wrap.innerHTML = '';
+  for (const preset of state.colorPresets) {
+    const sw = document.createElement('button');
+    sw.type = 'button';
+    sw.className = `swatch-btn${state.selectedColorId === preset.id ? ' active' : ''}`;
+    sw.style.background = preset.bg;
+    sw.title = preset.name;
+    sw.addEventListener('click', () => {
+      state.selectedColorId = preset.id;
+      renderColorSwatches();
+    });
+    wrap.appendChild(sw);
+  }
+
+  // 직접 색상 고르기 (#hex)
+  const isCustom = typeof state.selectedColorId === 'string' && state.selectedColorId.startsWith('#');
+  const picker = document.createElement('input');
+  picker.type = 'color';
+  picker.className = `swatch-btn swatch-picker${isCustom ? ' active' : ''}`;
+  picker.title = '직접 색상 고르기';
+  picker.value = isCustom ? state.selectedColorId : '#9bb8ff';
+  picker.addEventListener('input', (e) => {
+    state.selectedColorId = e.target.value;
+  });
+  picker.addEventListener('change', () => renderColorSwatches());
+  wrap.appendChild(picker);
+}
+
+function updateConditionalFormFields() {
+  const type = $('editBtnType').value;
+  const isMenu = type === 'neis-menu' || type === 'edufine-menu';
+  const isTool = type === 'tool-placeholder';
+  $('fieldsMenu').classList.toggle('hidden', !isMenu);
+  // 메뉴 버튼·내장 도구 버튼도 직접 링크(선택)를 넣을 수 있도록 URL 칸 표시
+  $('fieldsUrl').classList.toggle('hidden', !(isMenu || isTool || type === 'web-inapp' || type === 'web-external'));
+  $('editBtnUrlLabel').textContent = isMenu
+    ? '직접 링크 (선택 — 적으면 메뉴 탐색 대신 이 주소를 나이스/에듀파인 탭에서 엽니다)'
+    : isTool
+      ? '연결할 웹 링크 (선택 — 추후 내장 도구 연결 전 임시 URL 지정 가능)'
+      : '웹 주소 (URL)';
+  $('fieldsLocal').classList.toggle('hidden', !(type === 'local-app' || isTool));
+}
+
+function createNewButton(overrides = {}) {
+  const cfg = state.config;
+  const defaultGroupId = overrides.groupId
+    || (cfg.groups[cfg.groups.length - 1] && cfg.groups[cfg.groups.length - 1].id)
+    || 'grp-custom';
+
+  const newBtn = {
+    id: `btn-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    groupId: defaultGroupId,
+    label: '새 버튼',
+    icon: '⭐',
+    color: 'sky',
+    type: 'web-inapp',
+    url: 'https://',
+    menuId: '',
+    keywords: [],
+    autoClickSearch: false,
+    localPath: '',
+    enabled: true,
+    ...overrides,
+  };
+
+  const nextButtons = [...(cfg.buttons || []), newBtn];
+  state.selectedButtonId = newBtn.id;
+  neisRemote.updateConfig({ buttons: nextButtons });
+  return newBtn;
+}
+
+/* --- TAB 2: 메뉴 스캔 관리 --- */
+
+function renderMenuManagerPanel() {
+  const cfg = state.config;
+  if (!cfg) return;
+
+  document.querySelectorAll('.filter-pill').forEach((el) => {
+    el.classList.toggle('active', el.dataset.service === state.menuFilterService);
+  });
+
+  const menus = (cfg.discoveredMenus && cfg.discoveredMenus[state.menuFilterService]) || [];
+  const q = (state.menuSearchQuery || '').trim().toLowerCase();
+  const filtered = q
+    ? menus.filter((m) => (m.title || '').toLowerCase().includes(q) || (m.menuId || '').toLowerCase().includes(q))
+    : menus;
+
+  const grid = $('discoveredMenuList');
+  grid.innerHTML = '';
+
+  if (filtered.length === 0) {
+    grid.innerHTML = `
+      <div class="editor-empty" style="grid-column: 1 / -1;">
+        <p>${menus.length === 0 ? '아직 스캔된 메뉴가 없습니다.' : '검색 결과가 없습니다.'}</p>
+        <p class="muted">나이스 또는 K-에듀파인에 로그인한 뒤 상단의 <strong>🔍 현재 열린 화면 스캔</strong>을 눌러 보세요.</p>
+      </div>`;
+    return;
+  }
+
+  for (const m of filtered) {
+    const card = document.createElement('div');
+    card.className = 'menu-item-card';
+
+    const info = document.createElement('div');
+    info.className = 'menu-item-info';
+    const titleEl = document.createElement('div');
+    titleEl.className = 'menu-item-title';
+    titleEl.textContent = m.title;
+    titleEl.title = m.title;
+    const idEl = document.createElement('div');
+    idEl.className = 'menu-item-id';
+    idEl.textContent = m.menuId ? `ID: ${m.menuId}` : '텍스트 자동 매칭';
+    info.append(titleEl, idEl);
+
+    const addBtn = document.createElement('button');
+    addBtn.className = 'small-btn primary';
+    addBtn.textContent = '☆ 추가';
+    addBtn.addEventListener('click', () => {
+      const isEdufine = state.menuFilterService === 'edufine';
+      const targetGroup = (cfg.groups || []).find((g) => (isEdufine ? g.id === 'grp-edufine' : g.id === 'grp-neis'))
+        || cfg.groups[0];
+      createNewButton({
+        groupId: targetGroup ? targetGroup.id : 'grp-neis',
+        label: m.title.slice(0, 12),
+        icon: '',
+        color: isEdufine ? 'lavender' : 'sky',
+        type: isEdufine ? 'edufine-menu' : 'neis-menu',
+        menuId: m.menuId || '',
+        keywords: [m.title],
+        autoClickSearch: false,
+      });
+      showToast(`"${m.title}" 메뉴를 상단 바에 추가했습니다!`, 'success');
+    });
+
+    card.append(info, addBtn);
+    grid.appendChild(card);
+  }
+}
+
+/* --- TAB 3: 환경 설정 --- */
+
+function renderSettingsPanel() {
+  const cfg = state.config;
+  if (!cfg) return;
+
+  const offSel = $('setOfficeSelect');
+  if (offSel.options.length <= 1) {
+    for (const o of state.offices) {
+      const opt = document.createElement('option');
+      opt.value = o.code;
+      opt.textContent = o.name;
+      offSel.appendChild(opt);
+    }
+  }
+  offSel.value = cfg.officeCode || '';
+  $('setUseEvpn').checked = Boolean(cfg.useEvpn);
+
+  const learned = (cfg.learnedUrls && cfg.learnedUrls[cfg.officeCode]) || {};
+  const office = state.offices.find((o) => o.code === cfg.officeCode);
+  $('setUrlPortal').placeholder = office ? office.portalUrl : '자동 기본값';
+  $('setUrlNeis').placeholder = office ? office.neisUrl : '자동 기본값';
+  $('setUrlEdufine').placeholder = office ? office.edufineUrl : '자동 기본값';
+  $('setUrlEvpn').placeholder = office ? office.evpnUrl : '자동 기본값';
+
+  $('setUrlPortal').value = learned.portalUrl || '';
+  $('setUrlNeis').value = learned.neisUrl || '';
+  $('setUrlEdufine').value = learned.edufineUrl || '';
+  $('setUrlEvpn').value = learned.evpnUrl || '';
+
+  const themeSel = $('setTheme');
+  if (themeSel.options.length === 0) {
+    for (const t of state.themes) {
+      const opt = document.createElement('option');
+      opt.value = t.id;
+      opt.textContent = `${t.name} — ${t.description}`;
+      themeSel.appendChild(opt);
+    }
+  }
+  themeSel.value = cfg.theme || 'cartoon';
+  $('setButtonSize').value = cfg.buttonSize || 'normal';
+  $('setStartMode').value = cfg.startMode || 'expanded';
+  $('setAlwaysOnTop').checked = Boolean(cfg.alwaysOnTop);
+  $('setMinimizeToTray').checked = Boolean(cfg.minimizeToTray);
+
+  const ka = cfg.keepAlive || {};
+  $('setKeepAliveEnabled').checked = Boolean(ka.enabled);
+  $('setKeepAliveAutoConfirm').checked = Boolean(ka.autoConfirmDialog);
+  $('setThresholdMin').value = ka.thresholdMinutes || 15;
+  $('setFallbackMin').value = ka.fallbackIntervalMinutes || 20;
+}
+
+function renderAll() {
+  if (!state.config) return;
+  applyBodyAttributes();
+  renderToolbar();
+  renderSubBarAndContent();
+  renderHomeDashboard();
+
+  if (state.modalOpen) {
+    if (state.modalTab === 'editor') renderEditorPanel();
+    if (state.modalTab === 'menus') renderMenuManagerPanel();
+    if (state.modalTab === 'settings') renderSettingsPanel();
+  }
+}
+
+/* ==========================================================================
+   이벤트 바인딩
+   ========================================================================== */
+
+function bindEvents() {
+  // 마우스 휠로 상단 버튼 바 좌우 스크롤
+  $('toolbarButtons').addEventListener('wheel', (e) => {
+    if (Math.abs(e.deltaY) > 0) {
+      e.preventDefault();
+      $('toolbarButtons').scrollLeft += e.deltaY;
+    }
+  }, { passive: false });
+
+  // 접기 모드 해제
+  $('btnUnfold').addEventListener('click', () => neisRemote.setWindowMode('unfold'));
+  $('btnFoldExpand').addEventListener('click', () => neisRemote.setWindowMode('expanded'));
+
+  // 상단 툴바 액션 — 전원 버튼 클릭 시 내 교육청 선택 & 업무포털 로그인 바 토글
+  $('btnPortalStatus').addEventListener('click', () => {
+    neisRemote.setPowerBarOpen(!state.powerBarOpen);
+  });
+  $('btnClosePowerBar').addEventListener('click', () => {
+    neisRemote.setPowerBarOpen(false);
+  });
+  $('powerOfficeSelect').addEventListener('change', (e) => {
+    neisRemote.updateConfig({ officeCode: e.target.value });
+  });
+  $('powerEvpnCheck').addEventListener('change', (e) => {
+    neisRemote.updateConfig({ useEvpn: e.target.checked });
+  });
+  $('btnPowerLogin').addEventListener('click', () => {
+    const selectedCode = $('powerOfficeSelect').value || (state.config && state.config.officeCode);
+    if (!selectedCode) {
+      const sel = $('powerOfficeSelect');
+      sel.classList.remove('shake');
+      void sel.offsetWidth;
+      sel.classList.add('shake');
+      sel.focus();
+      showToast('먼저 왼쪽에서 내 교육청을 선택해 주세요!', 'warn');
+      return;
+    }
+    neisRemote.openService('portal');
+  });
+  $('btnOpenEditor').addEventListener('click', () => openModal('editor'));
+  $('btnOpenHome').addEventListener('click', () => neisRemote.openService('home'));
+  $('btnKeepAliveNow').addEventListener('click', () => neisRemote.extendSessionNow());
+  $('btnOpenSettings').addEventListener('click', () => openModal('settings'));
+
+  $('btnFoldMode').addEventListener('click', () => neisRemote.setWindowMode('fold'));
+  $('btnToggleMini').addEventListener('click', () => {
+    neisRemote.setWindowMode(state.windowMode === 'mini' ? 'expanded' : 'mini');
+  });
+  $('btnWinMin').addEventListener('click', () => neisRemote.windowAction('minimize'));
+  $('btnWinMax').addEventListener('click', () => neisRemote.windowAction('maximize'));
+  $('btnWinClose').addEventListener('click', () => neisRemote.windowAction('close'));
+
+  // 서브 탭 바
+  $('btnNavBack').addEventListener('click', () => neisRemote.tabAction('back'));
+  $('btnNavForward').addEventListener('click', () => neisRemote.tabAction('forward'));
+  $('btnNavReload').addEventListener('click', () => neisRemote.tabAction('reload'));
+  $('btnOpenExternal').addEventListener('click', () => neisRemote.tabAction('openExternal'));
+  $('urlForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const val = $('urlInput').value.trim();
+    if (val) neisRemote.tabAction('navigate', val);
+  });
+  $('btnScanMenus').addEventListener('click', async () => {
+    const res = await neisRemote.scanCurrentMenus();
+    if (res && res.ok) {
+      state.menuFilterService = res.service || 'neis';
+      openModal('menus');
+    }
+  });
+
+  // 홈 온보딩 카드 이벤트
+  $('homeOfficeSelect').addEventListener('change', (e) => {
+    neisRemote.updateConfig({ officeCode: e.target.value });
+  });
+  $('homeEvpnCheck').addEventListener('change', (e) => {
+    neisRemote.updateConfig({ useEvpn: e.target.checked });
+  });
+  $('btnHomePortal').addEventListener('click', () => neisRemote.openService('portal'));
+  $('btnHomeNeis').addEventListener('click', () => neisRemote.openService('neis'));
+  $('btnHomeEdufine').addEventListener('click', () => neisRemote.openService('edufine'));
+  $('homeKeepAliveToggle').addEventListener('change', (e) => {
+    neisRemote.updateConfig({
+      keepAlive: { ...state.config.keepAlive, enabled: e.target.checked },
+    });
+  });
+  $('btnHomeOpenEditor').addEventListener('click', () => openModal('editor'));
+  $('btnHomeMiniMode').addEventListener('click', () => neisRemote.setWindowMode('mini'));
+  $('btnHomeAddButton').addEventListener('click', () => {
+    const created = createNewButton();
+    openModal('editor', created.id);
+  });
+  $('btnHomeSettings').addEventListener('click', () => openModal('settings'));
+
+  // 모달 탭 전환 & 닫기
+  $('btnCloseModal').addEventListener('click', closeModal);
+  $('modalOverlay').addEventListener('click', (e) => {
+    if (e.target === $('modalOverlay')) closeModal();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && state.modalOpen) closeModal();
+  });
+  document.querySelectorAll('.modal-tab').forEach((tabBtn) => {
+    tabBtn.addEventListener('click', () => switchModalTab(tabBtn.dataset.tab));
+  });
+
+  // 버튼 편집기 액션
+  $('btnNewGroup').addEventListener('click', () => {
+    const name = window.prompt('새 그룹 이름을 입력하세요 (예: 학급경영, 자주 쓰는 폴더):');
+    if (!name || !name.trim()) return;
+    const palette = ['#3b82f6', '#8b5cf6', '#f59e0b', '#10b981', '#ec4899', '#06b6d4'];
+    const nextGroup = {
+      id: `grp-${Date.now()}`,
+      name: name.trim(),
+      dotColor: palette[(state.config.groups || []).length % palette.length],
+    };
+    neisRemote.updateConfig({ groups: [...(state.config.groups || []), nextGroup] });
+    showToast(`"${nextGroup.name}" 그룹을 추가했습니다.`, 'success');
+  });
+
+  $('btnNewButton').addEventListener('click', () => {
+    createNewButton();
+    renderEditorPanel();
+  });
+
+  $('editBtnType').addEventListener('change', updateConditionalFormFields);
+
+  $('emojiQuickPick').querySelectorAll('button').forEach((eb) => {
+    eb.addEventListener('click', () => {
+      $('editBtnIcon').value = eb.dataset.emoji;
+    });
+  });
+
+  $('btnPickFile').addEventListener('click', async () => {
+    const picked = await neisRemote.pickLocalFile('file');
+    if (picked) $('editBtnLocalPath').value = picked;
+  });
+  $('btnPickFolder').addEventListener('click', async () => {
+    const picked = await neisRemote.pickLocalFile('folder');
+    if (picked) $('editBtnLocalPath').value = picked;
+  });
+
+  $('buttonEditorForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const id = $('editBtnId').value;
+    const keywordsRaw = $('editBtnKeywords').value || '';
+    const keywords = keywordsRaw.split(',').map((s) => s.trim()).filter(Boolean);
+
+    const updatedButtons = (state.config.buttons || []).map((b) => {
+      if (b.id !== id) return b;
+      return {
+        ...b,
+        label: $('editBtnLabel').value.trim() || '버튼',
+        icon: $('editBtnIcon').value.trim(),
+        groupId: $('editBtnGroup').value,
+        type: $('editBtnType').value,
+        color: state.selectedColorId,
+        menuId: $('editBtnMenuId').value.trim(),
+        keywords,
+        autoClickSearch: $('editBtnAutoSearch').checked,
+        url: $('editBtnUrl').value.trim(),
+        localPath: $('editBtnLocalPath').value.trim(),
+        enabled: $('editBtnEnabled').checked,
+      };
+    });
+
+    neisRemote.updateConfig({ buttons: updatedButtons });
+    showToast('버튼 변경 사항을 저장했습니다.', 'success');
+  });
+
+  $('btnDuplicateButton').addEventListener('click', () => {
+    const src = (state.config.buttons || []).find((b) => b.id === state.selectedButtonId);
+    if (!src) return;
+    createNewButton({ ...src, id: undefined, label: `${src.label} 복사본` });
+    showToast('버튼을 복제했습니다.', 'success');
+  });
+
+  $('btnDeleteButton').addEventListener('click', () => {
+    const src = (state.config.buttons || []).find((b) => b.id === state.selectedButtonId);
+    if (!src) return;
+    if (!window.confirm(`"${src.label}" 버튼을 삭제할까요?`)) return;
+    const nextButtons = (state.config.buttons || []).filter((b) => b.id !== src.id);
+    state.selectedButtonId = null;
+    neisRemote.updateConfig({ buttons: nextButtons });
+    showToast('버튼을 삭제했습니다.', 'info');
+  });
+
+  // 메뉴 관리 탭 액션
+  document.querySelectorAll('.filter-pill').forEach((el) => {
+    el.addEventListener('click', () => {
+      state.menuFilterService = el.dataset.service;
+      renderMenuManagerPanel();
+    });
+  });
+  $('menuSearchInput').addEventListener('input', (e) => {
+    state.menuSearchQuery = e.target.value;
+    renderMenuManagerPanel();
+  });
+  $('btnModalScanNow').addEventListener('click', async () => {
+    const res = await neisRemote.scanCurrentMenus();
+    if (res && res.ok && res.service) {
+      state.menuFilterService = res.service;
+      renderMenuManagerPanel();
+    }
+  });
+
+  // 설정 탭 변경 즉시 반영
+  const saveLearnedUrls = () => {
+    const code = $('setOfficeSelect').value;
+    if (!code) return;
+    const nextLearned = { ...(state.config.learnedUrls || {}) };
+    nextLearned[code] = {
+      portalUrl: $('setUrlPortal').value.trim(),
+      neisUrl: $('setUrlNeis').value.trim(),
+      edufineUrl: $('setUrlEdufine').value.trim(),
+      evpnUrl: $('setUrlEvpn').value.trim(),
+    };
+    neisRemote.updateConfig({ learnedUrls: nextLearned });
+  };
+
+  $('setOfficeSelect').addEventListener('change', (e) => {
+    neisRemote.updateConfig({ officeCode: e.target.value });
+  });
+  $('setUseEvpn').addEventListener('change', (e) => {
+    neisRemote.updateConfig({ useEvpn: e.target.checked });
+  });
+  ['setUrlPortal', 'setUrlNeis', 'setUrlEdufine', 'setUrlEvpn'].forEach((id) => {
+    $(id).addEventListener('change', saveLearnedUrls);
+  });
+
+  $('setTheme').addEventListener('change', (e) => {
+    neisRemote.updateConfig({ theme: e.target.value });
+  });
+  $('setButtonSize').addEventListener('change', (e) => {
+    neisRemote.updateConfig({ buttonSize: e.target.value });
+  });
+  $('setStartMode').addEventListener('change', (e) => {
+    neisRemote.updateConfig({ startMode: e.target.value });
+  });
+  $('setAlwaysOnTop').addEventListener('change', (e) => {
+    neisRemote.updateConfig({ alwaysOnTop: e.target.checked });
+  });
+  $('setMinimizeToTray').addEventListener('change', (e) => {
+    neisRemote.updateConfig({ minimizeToTray: e.target.checked });
+  });
+
+  const saveKeepAlive = () => {
+    neisRemote.updateConfig({
+      keepAlive: {
+        enabled: $('setKeepAliveEnabled').checked,
+        autoConfirmDialog: $('setKeepAliveAutoConfirm').checked,
+        thresholdMinutes: Math.max(1, parseInt($('setThresholdMin').value, 10) || 15),
+        fallbackIntervalMinutes: Math.max(5, parseInt($('setFallbackMin').value, 10) || 20),
+      },
+    });
+  };
+  ['setKeepAliveEnabled', 'setKeepAliveAutoConfirm', 'setThresholdMin', 'setFallbackMin'].forEach((id) => {
+    $(id).addEventListener('change', saveKeepAlive);
+  });
+
+  $('btnExportConfig').addEventListener('click', () => neisRemote.exportConfig());
+  $('btnImportConfig').addEventListener('click', () => neisRemote.importConfig());
+  $('btnResetConfig').addEventListener('click', () => {
+    if (window.confirm('모든 버튼 구성과 설정을 처음 상태로 되돌릴까요?')) {
+      neisRemote.resetConfig();
+    }
+  });
+}
+
+/* ==========================================================================
+   초기화
+   ========================================================================== */
+
+async function init() {
+  const initial = await neisRemote.getInitialState();
+  state.config = initial.config;
+  state.offices = initial.offices || [];
+  state.colorPresets = initial.colorPresets || [];
+  state.themes = initial.themes || [];
+  state.windowMode = initial.windowMode;
+  state.powerBarOpen = Boolean(initial.powerBarOpen);
+  state.activeTabId = initial.activeTabId;
+  state.tabs = initial.tabs || [];
+  state.keepAliveStatus = initial.keepAliveStatus;
+  state.isMaximized = initial.isMaximized;
+
+  bindEvents();
+  renderAll();
+
+  neisRemote.onStateUpdate((next) => {
+    state.config = next.config;
+    state.windowMode = next.windowMode;
+    state.powerBarOpen = Boolean(next.powerBarOpen);
+    state.activeTabId = next.activeTabId;
+    state.tabs = next.tabs || [];
+    state.keepAliveStatus = next.keepAliveStatus;
+    state.isMaximized = next.isMaximized;
+    renderAll();
+  });
+
+  neisRemote.onToast((toast) => {
+    showToast(toast.message, toast.type);
+  });
+}
+
+init();
