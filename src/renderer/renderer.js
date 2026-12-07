@@ -93,6 +93,7 @@ function applyBodyAttributes() {
   if (!cfg) return;
   document.body.dataset.theme = cfg.theme || 'cartoon';
   document.body.dataset.size = cfg.buttonSize || 'normal';
+  document.body.dataset.toolbarLayout = cfg.toolbarLayout || 'two-row';
   document.body.dataset.mode = state.windowMode || 'expanded';
   document.body.dataset.powerbar = state.powerBarOpen ? 'open' : 'closed';
 
@@ -120,7 +121,8 @@ function renderPowerBar() {
   }
   sel.value = cfg.officeCode || '';
   $('powerEvpnCheck').checked = Boolean(cfg.useEvpn);
-  $('powerLoginText').textContent = cfg.useEvpn ? '원격업무포털(EVPN) 로그인' : '업무포털 로그인';
+  $('btnPowerEvpn').classList.toggle('hidden', !cfg.useEvpn);
+  $('powerLoginText').textContent = cfg.useEvpn ? '2. 업무포털 로그인' : '업무포털 로그인';
 }
 
 function renderToolbar() {
@@ -260,6 +262,10 @@ function renderHomeDashboard() {
   }
   sel.value = cfg.officeCode || '';
   $('homeEvpnCheck').checked = Boolean(cfg.useEvpn);
+  $('btnHomeEvpn').classList.toggle('hidden', !cfg.useEvpn);
+  $('btnHomePortal').textContent = cfg.useEvpn
+    ? '🔑 2. 업무포털 로그인 열기'
+    : '🔑 업무포털 로그인 열기';
 
   // 테마 카드 렌더링
   const grid = $('homeThemeGrid');
@@ -514,6 +520,7 @@ function renderButtonForm() {
   state.selectedColorId = btn.color || 'sky';
   renderColorSwatches();
 
+  $('editBtnMenuPath').value = Array.isArray(btn.menuPath) ? btn.menuPath.join(' > ') : '';
   $('editBtnMenuId').value = btn.menuId || '';
   $('editBtnKeywords').value = Array.isArray(btn.keywords) ? btn.keywords.join(', ') : '';
   $('editBtnAutoSearch').checked = Boolean(btn.autoClickSearch);
@@ -706,6 +713,7 @@ function renderSettingsPanel() {
   }
   themeSel.value = cfg.theme || 'cartoon';
   $('setButtonSize').value = cfg.buttonSize || 'normal';
+  $('setToolbarLayout').value = cfg.toolbarLayout || 'two-row';
   $('setStartMode').value = cfg.startMode || 'expanded';
   $('setAlwaysOnTop').checked = Boolean(cfg.alwaysOnTop);
   $('setMinimizeToTray').checked = Boolean(cfg.minimizeToTray);
@@ -715,6 +723,15 @@ function renderSettingsPanel() {
   $('setKeepAliveAutoConfirm').checked = Boolean(ka.autoConfirmDialog);
   $('setThresholdMin').value = ka.thresholdMinutes || 15;
   $('setFallbackMin').value = ka.fallbackIntervalMinutes || 20;
+}
+
+function reportToolbarMetrics() {
+  const bar = $('toolbar');
+  if (!bar || state.windowMode === 'fold') return;
+  const h = Math.ceil(bar.getBoundingClientRect().height);
+  if (h >= 40 && typeof neisRemote.reportToolbarHeight === 'function') {
+    neisRemote.reportToolbarHeight(h);
+  }
 }
 
 function renderAll() {
@@ -729,6 +746,7 @@ function renderAll() {
     if (state.modalTab === 'menus') renderMenuManagerPanel();
     if (state.modalTab === 'settings') renderSettingsPanel();
   }
+  requestAnimationFrame(reportToolbarMetrics);
 }
 
 /* ==========================================================================
@@ -760,6 +778,14 @@ function bindEvents() {
   });
   $('powerEvpnCheck').addEventListener('change', (e) => {
     neisRemote.updateConfig({ useEvpn: e.target.checked });
+  });
+  $('btnPowerEvpn').addEventListener('click', () => {
+    const selectedCode = $('powerOfficeSelect').value || (state.config && state.config.officeCode);
+    if (!selectedCode) {
+      showToast('먼저 내 교육청을 선택해 주세요!', 'warn');
+      return;
+    }
+    neisRemote.openService('evpn');
   });
   $('btnPowerLogin').addEventListener('click', () => {
     const selectedCode = $('powerOfficeSelect').value || (state.config && state.config.officeCode);
@@ -812,9 +838,8 @@ function bindEvents() {
   $('homeEvpnCheck').addEventListener('change', (e) => {
     neisRemote.updateConfig({ useEvpn: e.target.checked });
   });
+  $('btnHomeEvpn').addEventListener('click', () => neisRemote.openService('evpn'));
   $('btnHomePortal').addEventListener('click', () => neisRemote.openService('portal'));
-  $('btnHomeNeis').addEventListener('click', () => neisRemote.openService('neis'));
-  $('btnHomeEdufine').addEventListener('click', () => neisRemote.openService('edufine'));
   $('homeKeepAliveToggle').addEventListener('change', (e) => {
     neisRemote.updateConfig({
       keepAlive: { ...state.config.keepAlive, enabled: e.target.checked },
@@ -879,6 +904,8 @@ function bindEvents() {
   $('buttonEditorForm').addEventListener('submit', (e) => {
     e.preventDefault();
     const id = $('editBtnId').value;
+    const menuPathRaw = $('editBtnMenuPath').value || '';
+    const menuPath = menuPathRaw.split(/[>-]/).map((s) => s.trim()).filter(Boolean);
     const keywordsRaw = $('editBtnKeywords').value || '';
     const keywords = keywordsRaw.split(',').map((s) => s.trim()).filter(Boolean);
 
@@ -892,6 +919,7 @@ function bindEvents() {
         type: $('editBtnType').value,
         color: state.selectedColorId,
         menuId: $('editBtnMenuId').value.trim(),
+        menuPath,
         keywords,
         autoClickSearch: $('editBtnAutoSearch').checked,
         url: $('editBtnUrl').value.trim(),
@@ -970,6 +998,9 @@ function bindEvents() {
   $('setButtonSize').addEventListener('change', (e) => {
     neisRemote.updateConfig({ buttonSize: e.target.value });
   });
+  $('setToolbarLayout').addEventListener('change', (e) => {
+    neisRemote.updateConfig({ toolbarLayout: e.target.value });
+  });
   $('setStartMode').addEventListener('change', (e) => {
     neisRemote.updateConfig({ startMode: e.target.value });
   });
@@ -1021,6 +1052,10 @@ async function init() {
   state.isMaximized = initial.isMaximized;
 
   bindEvents();
+  if (typeof ResizeObserver !== 'undefined') {
+    const ro = new ResizeObserver(() => reportToolbarMetrics());
+    ro.observe($('toolbar'));
+  }
   renderAll();
 
   neisRemote.onStateUpdate((next) => {

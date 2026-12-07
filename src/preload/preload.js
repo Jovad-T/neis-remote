@@ -12,6 +12,7 @@ contextBridge.exposeInMainWorld('neisRemote', {
   windowAction: (action, payload) => ipcRenderer.invoke('window:action', action, payload),
   setModalOpen: (isOpen) => ipcRenderer.invoke('window:setModalOpen', isOpen),
   setPowerBarOpen: (isOpen) => ipcRenderer.invoke('window:setPowerBarOpen', isOpen),
+  reportToolbarHeight: (height) => ipcRenderer.send('layout:toolbarHeight', height),
 
   openService: (serviceKey) => ipcRenderer.invoke('service:open', serviceKey),
   triggerButton: (buttonId, opts) => ipcRenderer.invoke('button:trigger', buttonId, opts || {}),

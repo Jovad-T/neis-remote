@@ -130,21 +130,25 @@ async function runKeepAliveCheck(webContents, options = {}) {
     return { extended: false, reason: '', remainingSeconds: minSec, sawTimer };
   })();`;
 
-  for (const frame of frames) {
-    try {
-      const res = await frame.executeJavaScript(script, true);
-      if (res) {
-        if (res.sawTimer) sawTimer = true;
-        if (res.remainingSeconds !== null && (minRemainingSeconds === null || res.remainingSeconds < minRemainingSeconds)) {
-          minRemainingSeconds = res.remainingSeconds;
-        }
-        if (res.extended && !extended) {
-          extended = true;
-          extendReason = res.reason;
-        }
+  const results = await Promise.all(
+    frames.map(async (frame) => {
+      try {
+        return await frame.executeJavaScript(script, true);
+      } catch {
+        return null;
       }
-    } catch {
-      // 일부 빈 프레임/접근 불가 프레임 무시
+    }),
+  );
+
+  for (const res of results) {
+    if (!res) continue;
+    if (res.sawTimer) sawTimer = true;
+    if (res.remainingSeconds !== null && (minRemainingSeconds === null || res.remainingSeconds < minRemainingSeconds)) {
+      minRemainingSeconds = res.remainingSeconds;
+    }
+    if (res.extended && !extended) {
+      extended = true;
+      extendReason = res.reason;
     }
   }
 
@@ -207,16 +211,18 @@ async function scanMenusInView(webContents) {
     return results.slice(0, 350);
   })();`;
 
-  for (const frame of frames) {
-    try {
-      const list = await frame.executeJavaScript(script, true);
-      if (Array.isArray(list)) {
-        for (const item of list) {
-          found.push(item);
-        }
+  const lists = await Promise.all(
+    frames.map(async (frame) => {
+      try {
+        return await frame.executeJavaScript(script, true);
+      } catch {
+        return null;
       }
-    } catch {
-      // ignore frame errors
+    }),
+  );
+  for (const list of lists) {
+    if (Array.isArray(list)) {
+      for (const item of list) found.push(item);
     }
   }
 
@@ -235,7 +241,7 @@ async function scanMenusInView(webContents) {
  * mode: 'score' = 최고 점수만 보고 · 'click' = 최고 후보 클릭 · 'search' = 메뉴 검색창에 입력
  */
 function inPageMenuFinder(args) {
-  const { mode, menuId, keywords } = args;
+  const { mode, menuId, keywords, exactOnly = false } = args;
   const norm = (s) => String(s || '').replace(/[\s·•ㆍ\-_/()[\]]+/g, '').toLowerCase();
   const normKeywords = (keywords || []).map(norm).filter(Boolean);
 
@@ -249,13 +255,45 @@ function inPageMenuFinder(args) {
 
   const triggerClick = (el) => {
     try { el.scrollIntoView({ block: 'center', inline: 'center' }); } catch (e) { /* ignore */ }
-    const target = el.closest('a, button, [role="menuitem"], [role="treeitem"], .cl-tree-item, li') || el;
-    ['mousedown', 'mouseup', 'click'].forEach((type) => {
-      target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, view: window }));
-    });
+    const target = el.closest(
+      'a, button, input[type="button"], input[type="submit"], [role="menuitem"], [role="treeitem"], [role="tab"], [role="button"], .cl-button, .cl-tree-item, .cl-menu-item, .cl-navigationbar-item, .cl-tabfolder-item',
+    ) || el;
+    const rect = target.getBoundingClientRect();
+    const cx = Math.round(rect.left + rect.width / 2);
+    const cy = Math.round(rect.top + rect.height / 2);
+    const common = {
+      bubbles: true,
+      cancelable: true,
+      view: window,
+      clientX: cx,
+      clientY: cy,
+      screenX: cx,
+      screenY: cy,
+      button: 0,
+      buttons: 1,
+    };
+
+    try { if (typeof target.focus === 'function') target.focus(); } catch (e) { /* ignore */ }
+    if (typeof PointerEvent !== 'undefined') {
+      ['pointerover', 'pointerenter', 'pointerdown'].forEach((type) => {
+        target.dispatchEvent(new PointerEvent(type, { ...common, pointerId: 1, pointerType: 'mouse', isPrimary: true }));
+      });
+    }
+    target.dispatchEvent(new MouseEvent('mousedown', common));
+    if (typeof PointerEvent !== 'undefined') {
+      target.dispatchEvent(new PointerEvent('pointerup', { ...common, buttons: 0, pointerId: 1, pointerType: 'mouse', isPrimary: true }));
+    }
+    target.dispatchEvent(new MouseEvent('mouseup', { ...common, buttons: 0 }));
+
+    const tag = (target.tagName || '').toUpperCase();
+    if (tag === 'A' || tag === 'BUTTON' || tag === 'INPUT') {
+      target.click();
+    } else {
+      target.dispatchEvent(new MouseEvent('click', { ...common, buttons: 0 }));
+    }
   };
 
-  const textOf = (el) => (el.innerText || el.textContent || el.getAttribute('title') || el.getAttribute('aria-label') || '').trim();
+  const textOf = (el) => (el.innerText || el.textContent || el.value || el.getAttribute('title') || el.getAttribute('aria-label') || '').trim();
 
   // 1) 메뉴 ID 정확 매칭
   if (menuId) {
@@ -271,34 +309,53 @@ function inPageMenuFinder(args) {
     }
   }
 
-  // 2) 키워드 점수 매칭
+  // 2) 키워드 점수 매칭 (텍스트 먼저 필터링해 레이아웃 재계산 최소화)
   const findBest = () => {
     const selectors = [
-      'a', 'button', '[role="menuitem"]', '[role="treeitem"]', '[role="tab"]',
-      '.cl-tree-item', '.cl-text', '.cl-menu-item', '.cl-tabfolder-item',
-      '[class*="menu"] li', '[class*="menu"] span', '[class*="tree"] span',
-      '.lnb a', '.gnb a', '.snb a', '.quick a', 'li',
+      'a', 'button', 'input[type="button"]', 'input[type="submit"]',
+      '[role="menuitem"]', '[role="treeitem"]', '[role="tab"]', '[role="button"]',
+      '.cl-button', '.cl-tree-item', '.cl-text', '.cl-menu-item', '.cl-navigationbar-item', '.cl-tabfolder-item',
+      '[class*="menu"] li', '[class*="menu"] span', '[class*="menu"] div',
+      '[class*="tree"] span', '[class*="tree"] div',
+      '[class*="gnb"] a', '[class*="gnb"] span', '[class*="lnb"] a', '[class*="lnb"] span',
+      '[class*="nav"] a', '[class*="nav"] span', '[class*="tab"] a', '[class*="tab"] span',
+      '[class*="btn"]', '[onclick]', 'div[tabindex]', '.quick a', 'li',
     ].join(',');
     let best = null;
     let bestScore = 0;
     for (const el of document.querySelectorAll(selectors)) {
-      if (!isVisible(el)) continue;
       const raw = textOf(el);
       if (!raw || raw.length > 36) continue;
       const nt = norm(raw);
       if (!nt) continue;
+
+      let candidateScore = 0;
       for (let i = 0; i < normKeywords.length; i++) {
         const kw = normKeywords[i];
         const bonus = (normKeywords.length - i) * 10;
         let score = 0;
-        if (nt === kw) score = 1000 + bonus;
-        else if (nt.startsWith(kw) && nt.length <= kw.length + 6) score = 600 + bonus;
-        else if (nt.includes(kw) && nt.length <= kw.length + 10) score = 300 + bonus;
-        if (score > bestScore) {
-          bestScore = score;
-          best = { el, raw };
+        if (nt === kw) {
+          score = 1000 + bonus;
+        } else if (!exactOnly && kw.length >= 3) {
+          if (nt.startsWith(kw) && nt.length <= kw.length + 6) score = 600 + bonus;
+          else if (nt.includes(kw) && nt.length <= kw.length + 10) score = 300 + bonus;
         }
+        if (score > candidateScore) candidateScore = score;
       }
+
+      if (candidateScore <= 0) continue;
+      if (el.matches('a, button, input[type="button"], [role="menuitem"], [role="treeitem"], [role="tab"], .cl-button, .cl-tree-item, .cl-menu-item, .cl-navigationbar-item')) {
+        candidateScore += 25;
+      }
+      // 텍스트를 직접 감싼 말단 요소 우선 (거대 컨테이너 대신 정확한 텍스트 영역 클릭)
+      if (el.children.length === 0) {
+        candidateScore += 15;
+      }
+      if (candidateScore <= bestScore) continue;
+      if (!isVisible(el)) continue;
+
+      bestScore = candidateScore;
+      best = { el, raw };
     }
     return best ? { el: best.el, raw: best.raw, score: bestScore } : null;
   };
@@ -341,16 +398,17 @@ function inPageMenuFinder(args) {
 
 async function runFinderInFrames(frames, args) {
   const script = `(${inPageMenuFinder.toString()})(${JSON.stringify(args)})`;
-  const results = [];
-  for (const frame of frames) {
-    try {
-      const res = await frame.executeJavaScript(script, true);
-      if (res) results.push({ frame, res });
-    } catch {
-      // 접근 불가/빈 프레임 무시
-    }
-  }
-  return results;
+  const settled = await Promise.all(
+    frames.map(async (frame) => {
+      try {
+        const res = await frame.executeJavaScript(script, true);
+        return res ? { frame, res } : null;
+      } catch {
+        return null;
+      }
+    }),
+  );
+  return settled.filter(Boolean);
 }
 
 async function findAndClickBest(webContents, args) {
@@ -368,13 +426,128 @@ async function findAndClickBest(webContents, args) {
   return { matched: false, loginLike };
 }
 
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function scoreStepAcrossFrames(webContents, stepText) {
+  const frames = getFramesSafely(webContents);
+  const clean = String(stepText || '').trim();
+  if (!clean) return null;
+  const exactOnly = clean.replace(/\s+/g, '').length <= 2;
+  const scored = await runFinderInFrames(frames, {
+    mode: 'score',
+    menuId: '',
+    keywords: [clean],
+    exactOnly,
+  });
+  const best = scored
+    .filter((r) => r.res.score > 0)
+    .sort((a, b) => b.res.score - a.res.score)[0];
+  if (best) return { frame: best.frame, score: best.res.score, matchedText: best.res.matchedText };
+  const loginLike = scored.some((r) => r.res.loginLike) && scored.every((r) => !r.res.score);
+  return { frame: null, score: 0, loginLike };
+}
+
+async function waitForStepAndClick(webContents, stepText, timeoutMs = 2400) {
+  const clean = String(stepText || '').trim();
+  const exactOnly = clean.replace(/\s+/g, '').length <= 2;
+  const startedAt = Date.now();
+  let sawLoginLike = false;
+
+  while (Date.now() - startedAt <= timeoutMs) {
+    const found = await scoreStepAcrossFrames(webContents, clean);
+    if (found && found.frame) {
+      const [clicked] = await runFinderInFrames([found.frame], {
+        mode: 'click',
+        menuId: '',
+        keywords: [clean],
+        exactOnly,
+      });
+      return {
+        matched: true,
+        matchedText: (clicked && clicked.res.matchedText) || found.matchedText || clean,
+      };
+    }
+    if (found && found.loginLike) sawLoginLike = true;
+    await sleep(75);
+  }
+  return { matched: false, loginLike: sawLoginLike };
+}
+
 /**
- * 메뉴 ID 또는 키워드로 나이스 / K-에듀파인 메뉴 열기
- * 1차: 화면의 메뉴 트리·바로가기에서 점수 매칭 → 클릭
- * 2차: 로그인 화면이면 안내
- * 3차: 메뉴 검색창에 첫 키워드 입력 → 결과에서 다시 매칭 → 클릭
+ * 단계별 메뉴 경로 순차 클릭 (예: ['학급담임', '학생생활', '행동특성및종합의견'])
+ * 이미 하위 메뉴(다음 단계 또는 최종 메뉴)가 화면에 열려 있으면 상위 메뉴를 다시 눌러 접히지 않도록 건너뜁니다.
  */
-async function navigateToMenuInView(webContents, { menuId = '', keywords = [], label = '', autoClickSearch = false }) {
+async function navigateByMenuPath(webContents, menuPath) {
+  const steps = (menuPath || []).map((s) => String(s || '').trim()).filter(Boolean);
+  if (steps.length === 0) return { matched: false, status: 'empty' };
+
+  // 최종 단계가 고유한 이름(3글자 이상)이고 이미 화면에 정확히 보이면 바로 클릭
+  const lastStep = steps[steps.length - 1];
+  if (steps.length > 1 && lastStep.replace(/\s+/g, '').length >= 3) {
+    const direct = await scoreStepAcrossFrames(webContents, lastStep);
+    if (direct && direct.frame && direct.score >= 1000) {
+      await runFinderInFrames([direct.frame], {
+        mode: 'click',
+        menuId: '',
+        keywords: [lastStep],
+        exactOnly: false,
+      });
+      return { matched: true, matchedText: direct.matchedText || lastStep, viaPath: true };
+    }
+  }
+
+  const clickedSteps = [];
+  for (let i = 0; i < steps.length; i++) {
+    const step = steps[i];
+    const nextStep = i + 1 < steps.length ? steps[i + 1] : null;
+
+    // 다음 단계(3글자 이상)가 이미 화면에 정확히 열려 있으면 상위 폴더가 접히지 않게 건너뜀
+    if (nextStep && nextStep.replace(/\s+/g, '').length >= 3) {
+      const nextReady = await scoreStepAcrossFrames(webContents, nextStep);
+      if (nextReady && nextReady.frame && nextReady.score >= 1000) {
+        continue;
+      }
+    }
+
+    const waitMs = i === 0 ? 900 : 2400;
+    const res = await waitForStepAndClick(webContents, step, waitMs);
+    if (!res.matched) {
+      if (res.loginLike && clickedSteps.length === 0) {
+        return { matched: false, status: 'login_required' };
+      }
+      if (clickedSteps.length > 0) {
+        return {
+          matched: true,
+          matchedText: clickedSteps.join(' > '),
+          partial: true,
+          stoppedAt: step,
+        };
+      }
+      return { matched: false, status: 'not_found' };
+    }
+    clickedSteps.push(res.matchedText || step);
+    if (i < steps.length - 1) {
+      await sleep(75);
+    }
+  }
+
+  return {
+    matched: true,
+    matchedText: clickedSteps.join(' > '),
+    viaPath: true,
+  };
+}
+
+/**
+ * 메뉴 ID, 단계별 경로(menuPath), 또는 키워드로 나이스 / K-에듀파인 메뉴 열기
+ * 1차: menuPath가 지정되어 있으면 상위→하위 순서대로 클릭
+ * 2차: 화면의 메뉴 트리·바로가기에서 점수 매칭 → 클릭
+ * 3차: 로그인 화면이면 안내
+ * 4차: 메뉴 검색창에 첫 키워드 입력 → 결과에서 다시 매칭 → 클릭
+ */
+async function navigateToMenuInView(webContents, { menuId = '', menuPath = [], keywords = [], label = '', autoClickSearch = false }) {
   const kwList = Array.isArray(keywords) && keywords.length > 0 ? keywords : (label ? [label] : []);
   const args = { menuId: (menuId || '').trim(), keywords: kwList };
 
@@ -382,6 +555,12 @@ async function navigateToMenuInView(webContents, { menuId = '', keywords = [], l
     if (autoClickSearch) setTimeout(() => clickSearchButtonInView(webContents), 1600);
     return { ...res, status: 'clicked', ...extra };
   };
+
+  if (!args.menuId && Array.isArray(menuPath) && menuPath.length > 0) {
+    const pathRes = await navigateByMenuPath(webContents, menuPath);
+    if (pathRes.matched) return afterMatch(pathRes);
+    if (pathRes.status === 'login_required') return { matched: false, status: 'login_required' };
+  }
 
   const first = await findAndClickBest(webContents, args);
   if (first.matched) return afterMatch(first);
@@ -391,7 +570,7 @@ async function navigateToMenuInView(webContents, { menuId = '', keywords = [], l
   const searchResults = await runFinderInFrames(frames, { ...args, mode: 'search' });
   const searched = searchResults.find((r) => r.res.searched);
   if (searched) {
-    await new Promise((r) => setTimeout(r, 650));
+    await sleep(320);
     const second = await findAndClickBest(webContents, args);
     if (second.matched) return afterMatch(second, { viaSearch: true });
     return { matched: false, status: 'searched', keyword: searched.res.keyword };
@@ -430,8 +609,20 @@ async function clickSearchButtonInView(webContents) {
   return false;
 }
 
+/**
+ * 로그인된 업무포털 화면 안에서 [나이스] 또는 [K-에듀파인] SSO 실행 버튼 클릭
+ */
+async function launchServiceInPortalView(webContents, serviceKey) {
+  const keywords = serviceKey === 'neis'
+    ? ['나이스', '4세대 나이스', '지능형 나이스', 'NEIS', '교무업무']
+    : ['K-에듀파인', 'K에듀파인', '에듀파인', '업무관리'];
+  const res = await findAndClickBest(webContents, { menuId: '', keywords, exactOnly: false });
+  return res;
+}
+
 module.exports = {
   runKeepAliveCheck,
   scanMenusInView,
   navigateToMenuInView,
+  launchServiceInPortalView,
 };

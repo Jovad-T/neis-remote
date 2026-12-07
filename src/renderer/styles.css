@@ -451,6 +451,29 @@ body[data-theme="dark"] .power-login-pill {
   display: none;
 }
 
+/* 2줄 한눈에 보기 레이아웃 */
+body[data-toolbar-layout="two-row"] .toolbar {
+  height: auto;
+  min-height: var(--bar-h);
+  padding: 6px 10px;
+  align-items: center;
+}
+body[data-toolbar-layout="two-row"][data-mode="mini"] .toolbar {
+  height: auto;
+}
+body[data-toolbar-layout="two-row"] .toolbar-buttons {
+  flex-wrap: wrap;
+  align-content: center;
+  overflow-x: hidden;
+  overflow-y: visible;
+  row-gap: 5px;
+  column-gap: 5px;
+  padding: 2px 2px;
+}
+body[data-toolbar-layout="two-row"] .remote-pill {
+  padding: calc(var(--btn-pad-y) - 1px) calc(var(--btn-pad-x) - 1px);
+}
+
 .group-dot {
   width: 8px;
   height: 14px;

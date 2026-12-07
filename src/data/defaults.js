@@ -60,6 +60,7 @@ function neisBtn(id, label, color, keywords, extra = {}) {
     color,
     type: 'neis-menu',
     menuId: '',
+    menuPath: [],
     keywords,
     autoClickSearch: false,
     url: '',
@@ -77,6 +78,7 @@ function edufineBtn(id, label, keywords, extra = {}) {
     color: '#9fa6ff',
     type: 'edufine-menu',
     menuId: '',
+    menuPath: [],
     keywords,
     autoClickSearch: false,
     url: '',
@@ -122,21 +124,27 @@ const DEFAULT_BUTTONS = [
     ['출결·누가기록', '출결누가기록', '출결특기사항', '출결·누가', '누가기록'],
     { icon: '📅' }),
   neisBtn('btn-neis-leave', '복무', '#9ef5ea',
-    ['개인근무상황관리', '개인근무상황신청', '개인근무상황', '근무상황', '복무']),
+    ['개인근무상황관리', '개인근무상황신청', '개인근무상황', '근무상황', '복무'],
+    { menuPath: ['기본 메뉴', '복무', '개인근무상황관리', '신청'] }),
   neisBtn('btn-neis-daily', '일일', '#9ef5ea',
     ['일일근무상황조회', '일일근무상황', '일일출결관리', '일일출결', '일일']),
   neisBtn('btn-neis-trip', '출장', '#9ef5ea',
     ['개인출장관리', '개인출장신청', '출장신청', '출장관리', '출장']),
   neisBtn('btn-neis-pay', '급여', '#98aeff',
-    ['나의급여', '급여명세서', '월별급여조회', '개인급여조회', '급여']),
+    ['급여', '나의급여', '급여명세서', '월별급여조회', '개인급여조회'],
+    { menuPath: ['급여'] }),
   neisBtn('btn-neis-creative', '창체', '#9ad0ff',
-    ['창의적체험활동', '창의적 체험활동', '창체누가기록', '자율활동', '창체']),
+    ['창의적체험활동', '창의적 체험활동', '창체누가기록', '자율활동', '창체'],
+    { menuPath: ['학급담임', '학생생활', '창의적체험활동'] }),
   neisBtn('btn-neis-subject', '교과', '#9ad0ff',
     ['교과학습발달상황', '과목별세부능력', '세부능력및특기사항', '교과평가', '교과']),
   neisBtn('btn-neis-behavior', '행동', '#9ad0ff',
-    ['행동특성및종합의견', '행동특성 및 종합의견', '행동특성', '행동']),
+    ['행동특성및종합의견', '행동특성 및 종합의견', '행동특성', '행동'],
+    { menuPath: ['학급담임', '학생생활', '행동특성및종합의견'] }),
 
-  // ==================== K-에듀파인 (7개) ====================
+  // ==================== K-에듀파인 (9개) ====================
+  edufineBtn('btn-edu-draft', '기안', ['기안작성', '문서작성', '기안하기', '새기안', '기안']),
+  edufineBtn('btn-edu-official', '공문', ['문서접수', '접수대기', '접수함', '접수문서', '공문']),
   edufineBtn('btn-edu-gongram', '공람', ['공람게시', '공람문서', '공람함', '공람']),
   edufineBtn('btn-edu-approve', '결재', ['결재대기', '결재대기함', '결재할문서', '결재']),
   edufineBtn('btn-edu-form', '공용서식', ['공용서식', '문서서식', '공용서식함', '서식']),
@@ -159,11 +167,12 @@ const DEFAULT_BUTTONS = [
 ];
 
 const DEFAULT_CONFIG = {
-  version: 3,
+  version: 5,
   officeCode: '', // 아직 미선택 시 온보딩 카드 안내
   useEvpn: false,
   theme: 'cartoon', // 'cartoon' | 'modern' | 'dark' | 'slim'
   buttonSize: 'normal', // 'compact' | 'normal' | 'large'
+  toolbarLayout: 'two-row', // 'two-row' | 'single-row'
   alwaysOnTop: true,
   startMode: 'expanded', // 'expanded' | 'mini'
   minimizeToTray: true,

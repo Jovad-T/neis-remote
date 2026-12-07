@@ -31,12 +31,31 @@ function migrateConfig(saved) {
           label: b.label || def.label,
           enabled: b.enabled !== false,
           menuId: b.menuId || def.menuId || '',
+          menuPath: (Array.isArray(b.menuPath) && b.menuPath.length > 0) ? b.menuPath : (def.menuPath || []),
           groupId: b.groupId || def.groupId,
         };
       });
     const existingIds = new Set(kept.map((b) => b.id));
-    for (const def of DEFAULT_CONFIG.buttons) {
-      if (!existingIds.has(def.id)) kept.push(deepClone(def));
+    for (let i = 0; i < DEFAULT_CONFIG.buttons.length; i++) {
+      const def = DEFAULT_CONFIG.buttons[i];
+      if (existingIds.has(def.id)) continue;
+      // 같은 그룹 내 다음 기본 버튼 앞에 자연스럽게 삽입
+      let insertAt = -1;
+      for (let j = i + 1; j < DEFAULT_CONFIG.buttons.length; j++) {
+        const nextDef = DEFAULT_CONFIG.buttons[j];
+        if (nextDef.groupId !== def.groupId) break;
+        const foundIdx = kept.findIndex((b) => b.id === nextDef.id);
+        if (foundIdx !== -1) {
+          insertAt = foundIdx;
+          break;
+        }
+      }
+      if (insertAt !== -1) {
+        kept.splice(insertAt, 0, deepClone(def));
+      } else {
+        kept.push(deepClone(def));
+      }
+      existingIds.add(def.id);
     }
     next.buttons = kept;
   }

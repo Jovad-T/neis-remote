@@ -64,6 +64,10 @@
           <option value="">교육청 선택</option>
         </select>
 
+        <button id="btnPowerEvpn" class="power-evpn-chip hidden" title="교외에서 먼저 SSL VPN(EVPN)을 연결합니다">
+          🔐 1. EVPN 먼저 연결
+        </button>
+
         <button id="btnPowerLogin" class="power-login-pill">
           <span class="power-login-badge" aria-hidden="true">
             <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
@@ -144,9 +148,8 @@
                   경기 외 교육청은 처음 한 번만 업무포털 화면에서 나이스·K-에듀파인을 직접 눌러 열어 주시면 실제 주소를 자동 기억합니다.
                 </p>
                 <div class="quick-launch-row">
+                  <button id="btnHomeEvpn" class="secondary-btn hidden">🔐 1. EVPN 먼저 연결</button>
                   <button id="btnHomePortal" class="primary-btn">🔑 업무포털 로그인 열기</button>
-                  <button id="btnHomeNeis" class="secondary-btn">📘 나이스 열기</button>
-                  <button id="btnHomeEdufine" class="secondary-btn">📂 K-에듀파인 열기</button>
                 </div>
               </div>
             </div>
@@ -302,6 +305,10 @@
 
                 <!-- 타입별 상세 필드: 나이스/에듀파인 메뉴 -->
                 <div id="fieldsMenu" class="conditional-fields">
+                  <div class="field">
+                    <label for="editBtnMenuPath">단계별 메뉴 경로 (선택 · <code>&gt;</code> 또는 <code>-</code> 로 구분)</label>
+                    <input id="editBtnMenuPath" type="text" placeholder="예: 학급담임 > 학생생활 > 행동특성및종합의견" />
+                  </div>
                   <div class="form-row two-col">
                     <div class="field">
                       <label for="editBtnMenuId">메뉴 ID (선택)</label>
@@ -441,6 +448,15 @@
                     <option value="mini">상단 미니 바로 시작</option>
                   </select>
                 </div>
+                <div class="field">
+                  <label for="setToolbarLayout">상단 버튼 줄 배치</label>
+                  <select id="setToolbarLayout">
+                    <option value="two-row">2줄 보기 (한눈에 전체 표시 · 권장)</option>
+                    <option value="single-row">1줄 보기 (마우스 휠 가로 스크롤)</option>
+                  </select>
+                </div>
+              </div>
+              <div class="form-row">
                 <div class="field">
                   <label>창 옵션</label>
                   <label class="checkbox-line" style="margin-top: 6px;">
