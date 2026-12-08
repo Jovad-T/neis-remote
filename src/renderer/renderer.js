@@ -19,12 +19,28 @@ const state = {
   selectedColorId: 'sky',
   menuFilterService: 'neis',
   menuSearchQuery: '',
+  lastToolbarSig: '',
+  lastReportedToolbarH: 0,
 };
 
 // DOM 참조 헬퍼
 const $ = (id) => document.getElementById(id);
 
+let subStatusTimer = null;
+
 function showToast(message, type = 'info') {
+  // 웹뷰가 열려 있을 때도 가려지지 않도록 상단 서브바에 상태 배지 표시
+  const subMsg = $('subStatusMsg');
+  if (subMsg) {
+    subMsg.textContent = message;
+    subMsg.title = message;
+    subMsg.className = `sub-status-msg ${type}`;
+    if (subStatusTimer) clearTimeout(subStatusTimer);
+    subStatusTimer = setTimeout(() => {
+      subMsg.classList.add('hidden');
+    }, 6500);
+  }
+
   const container = $('toastContainer');
   const el = document.createElement('div');
   el.className = `toast ${type}`;
@@ -93,7 +109,7 @@ function applyBodyAttributes() {
   if (!cfg) return;
   document.body.dataset.theme = cfg.theme || 'cartoon';
   document.body.dataset.size = cfg.buttonSize || 'normal';
-  document.body.dataset.toolbarLayout = cfg.toolbarLayout || 'two-row';
+  document.body.dataset.toolbarLayout = cfg.toolbarLayout || 'single-row';
   document.body.dataset.mode = state.windowMode || 'expanded';
   document.body.dataset.powerbar = state.powerBarOpen ? 'open' : 'closed';
 
@@ -143,50 +159,55 @@ function renderToolbar() {
 
   renderPowerBar();
 
-  // 중앙 그룹 + 커스텀 버튼 렌더링
-  const container = $('toolbarButtons');
-  container.innerHTML = '';
+  // 중앙 그룹 + 커스텀 버튼 렌더링 (구성/테마가 바뀐 경우에만 DOM 재생성해 리렌더 부하 제거)
+  const toolbarSig = JSON.stringify([cfg.theme, cfg.groups, cfg.buttons]);
+  if (toolbarSig !== state.lastToolbarSig) {
+    state.lastToolbarSig = toolbarSig;
+    const container = $('toolbarButtons');
+    container.innerHTML = '';
 
-  const isDark = cfg.theme === 'dark';
-  const groups = cfg.groups || [];
-  const allButtons = cfg.buttons || [];
+    const isDark = cfg.theme === 'dark';
+    const groups = cfg.groups || [];
+    const allButtons = cfg.buttons || [];
 
-  groups.forEach((group, idx) => {
-    const groupBtns = allButtons.filter((b) => b.groupId === group.id && b.enabled !== false);
-    if (groupBtns.length === 0) return;
+    groups.forEach((group, idx) => {
+      const groupBtns = allButtons.filter((b) => b.groupId === group.id && b.enabled !== false);
+      if (groupBtns.length === 0) return;
 
-    if (idx > 0 || container.children.length > 0) {
-      const dot = document.createElement('span');
-      dot.className = 'group-dot';
-      dot.style.background = group.dotColor || '#3b82f6';
-      dot.title = group.name;
-      container.appendChild(dot);
-    }
-
-    for (const btn of groupBtns) {
-      const preset = getPresetById(btn.color);
-      const pill = document.createElement('button');
-      pill.className = 'remote-pill';
-      pill.style.background = isDark ? preset.darkBg : preset.bg;
-      pill.style.color = isDark ? preset.darkText : preset.text;
-      pill.title = `${btn.label} (${getTypeLabel(btn.type)}) — Shift+클릭: 기본 브라우저로 열기`;
-
-      if (btn.icon) {
-        const ic = document.createElement('span');
-        ic.className = 'pill-icon';
-        ic.textContent = btn.icon;
-        pill.appendChild(ic);
+      if (idx > 0 || container.children.length > 0) {
+        const dot = document.createElement('span');
+        dot.className = 'group-dot';
+        dot.style.background = group.dotColor || '#3b82f6';
+        dot.title = group.name;
+        container.appendChild(dot);
       }
-      const lbl = document.createElement('span');
-      lbl.textContent = btn.label;
-      pill.appendChild(lbl);
 
-      pill.addEventListener('click', (ev) => {
-        neisRemote.triggerButton(btn.id, { shift: Boolean(ev.shiftKey) });
-      });
-      container.appendChild(pill);
-    }
-  });
+      for (const btn of groupBtns) {
+        const preset = getPresetById(btn.color);
+        const pill = document.createElement('button');
+        pill.className = 'remote-pill';
+        pill.style.background = isDark ? preset.darkBg : preset.bg;
+        pill.style.color = isDark ? preset.darkText : preset.text;
+        const pathHint = Array.isArray(btn.menuPath) && btn.menuPath.length > 0 ? ` · ${btn.menuPath.join(' > ')}` : '';
+        pill.title = `${btn.label} (${getTypeLabel(btn.type)}${pathHint}) — Shift+클릭: 기본 브라우저`;
+
+        if (btn.icon) {
+          const ic = document.createElement('span');
+          ic.className = 'pill-icon';
+          ic.textContent = btn.icon;
+          pill.appendChild(ic);
+        }
+        const lbl = document.createElement('span');
+        lbl.textContent = btn.label;
+        pill.appendChild(lbl);
+
+        pill.addEventListener('click', (ev) => {
+          neisRemote.triggerButton(btn.id, { shift: Boolean(ev.shiftKey) });
+        });
+        container.appendChild(pill);
+      }
+    });
+  }
 
   // 우측 로그인 유지 상태
   const kaEnabled = Boolean(cfg.keepAlive && cfg.keepAlive.enabled);
@@ -713,7 +734,7 @@ function renderSettingsPanel() {
   }
   themeSel.value = cfg.theme || 'cartoon';
   $('setButtonSize').value = cfg.buttonSize || 'normal';
-  $('setToolbarLayout').value = cfg.toolbarLayout || 'two-row';
+  $('setToolbarLayout').value = cfg.toolbarLayout || 'single-row';
   $('setStartMode').value = cfg.startMode || 'expanded';
   $('setAlwaysOnTop').checked = Boolean(cfg.alwaysOnTop);
   $('setMinimizeToTray').checked = Boolean(cfg.minimizeToTray);
@@ -726,10 +747,13 @@ function renderSettingsPanel() {
 }
 
 function reportToolbarMetrics() {
+  const cfg = state.config;
+  if (!cfg || cfg.toolbarLayout !== 'two-row') return;
   const bar = $('toolbar');
   if (!bar || state.windowMode === 'fold') return;
   const h = Math.ceil(bar.getBoundingClientRect().height);
-  if (h >= 40 && typeof neisRemote.reportToolbarHeight === 'function') {
+  if (h >= 40 && h !== state.lastReportedToolbarH && typeof neisRemote.reportToolbarHeight === 'function') {
+    state.lastReportedToolbarH = h;
     neisRemote.reportToolbarHeight(h);
   }
 }
@@ -739,14 +763,20 @@ function renderAll() {
   applyBodyAttributes();
   renderToolbar();
   renderSubBarAndContent();
-  renderHomeDashboard();
+
+  // 웹 탭이 열려 홈 화면이 숨겨져 있을 때는 홈 DOM 재렌더 생략
+  if (state.windowMode === 'expanded' && !state.activeTabId) {
+    renderHomeDashboard();
+  }
 
   if (state.modalOpen) {
     if (state.modalTab === 'editor') renderEditorPanel();
     if (state.modalTab === 'menus') renderMenuManagerPanel();
     if (state.modalTab === 'settings') renderSettingsPanel();
   }
-  requestAnimationFrame(reportToolbarMetrics);
+  if (state.config.toolbarLayout === 'two-row') {
+    requestAnimationFrame(reportToolbarMetrics);
+  }
 }
 
 /* ==========================================================================

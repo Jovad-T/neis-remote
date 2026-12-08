@@ -1,3 +1,4 @@
+const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
 const {
@@ -17,7 +18,15 @@ const {
 const { EDUCATION_OFFICES, getOfficeByCode } = require('../data/educationOffices');
 const { COLOR_PRESETS, THEMES } = require('../data/defaults');
 const { ConfigStore } = require('./store');
-const { runKeepAliveCheck, scanMenusInView, navigateToMenuInView, launchServiceInPortalView } = require('./webAutomation');
+const {
+  runKeepAliveCheck,
+  scanMenusInView,
+  navigateToMenuInView,
+  launchServiceInPortalView,
+  isServiceUiReady,
+  showNavCurtain,
+  hideNavCurtain,
+} = require('./webAutomation');
 
 const PARTITION = 'persist:my-neis-remote';
 
@@ -45,6 +54,15 @@ const keepAliveStatus = {
 };
 
 let keepAliveTimer = null;
+let keepAliveRunning = false;
+let broadcastTimer = null;
+let resizeLayoutTimer = null;
+let navRequestSeq = 0;
+
+// Windows 작업표시줄에 커스텀 앱 아이콘·그룹이 정확히 표시되도록 AppUserModelId 등록
+if (process.platform === 'win32') {
+  app.setAppUserModelId('com.custom.myneisremote');
+}
 
 // 단일 인스턴스 보장
 const gotTheLock = app.requestSingleInstanceLock();
@@ -61,9 +79,25 @@ if (!gotTheLock) {
 }
 
 /**
- * 외부 이미지 파일 없이 깔끔한 32x32 앱/트레이 아이콘 생성 (BGRA 비트맵)
+ * 학교·나이스 리모컨 커스텀 앱/트레이 아이콘 로드 (src/assets/icon.png, icon.ico, icon-tray.png)
  */
-function createAppIcon() {
+function createAppIcon(forTray = false) {
+  const assetsDir = path.join(__dirname, '..', 'assets');
+  const candidates = forTray
+    ? [path.join(assetsDir, 'icon-tray.png'), path.join(assetsDir, 'icon.png')]
+    : [path.join(assetsDir, 'icon.ico'), path.join(assetsDir, 'icon.png')];
+
+  for (const filePath of candidates) {
+    try {
+      if (fs.existsSync(filePath)) {
+        const img = nativeImage.createFromPath(filePath);
+        if (img && !img.isEmpty()) return img;
+      }
+    } catch {
+      // ignore and fall back
+    }
+  }
+
   const size = 32;
   const buf = Buffer.alloc(size * size * 4);
 
@@ -130,11 +164,11 @@ function getCleanChromeUserAgent() {
 }
 
 function getToolbarHeight() {
-  if (typeof measuredToolbarHeight === 'number' && measuredToolbarHeight >= 40 && measuredToolbarHeight <= 240) {
+  const cfg = store ? store.getAll() : { theme: 'cartoon', buttonSize: 'normal', toolbarLayout: 'single-row' };
+  const isTwoRow = cfg.toolbarLayout === 'two-row';
+  if (isTwoRow && typeof measuredToolbarHeight === 'number' && measuredToolbarHeight >= 40 && measuredToolbarHeight <= 240) {
     return measuredToolbarHeight;
   }
-  const cfg = store ? store.getAll() : { theme: 'cartoon', buttonSize: 'normal', toolbarLayout: 'two-row' };
-  const isTwoRow = cfg.toolbarLayout !== 'single-row';
   if (cfg.theme === 'slim') return isTwoRow ? 74 : 44;
   if (cfg.buttonSize === 'compact') return isTwoRow ? 80 : 48;
   if (cfg.buttonSize === 'large') return isTwoRow ? 98 : 60;
@@ -172,7 +206,7 @@ function getSerializedTabs() {
   return list;
 }
 
-function broadcastState() {
+function sendStateNow() {
   if (!mainWindow || mainWindow.isDestroyed()) return;
   mainWindow.webContents.send('app:stateUpdate', {
     config: store.getAll(),
@@ -184,6 +218,23 @@ function broadcastState() {
     isMaximized: mainWindow.isMaximized(),
     headerHeight: getToolbarHeight(),
   });
+}
+
+function broadcastState(immediate = false) {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (immediate) {
+    if (broadcastTimer) {
+      clearTimeout(broadcastTimer);
+      broadcastTimer = null;
+    }
+    sendStateNow();
+    return;
+  }
+  if (broadcastTimer) return;
+  broadcastTimer = setTimeout(() => {
+    broadcastTimer = null;
+    sendStateNow();
+  }, 40);
 }
 
 function layoutActiveView() {
@@ -249,13 +300,38 @@ function classifyServiceByUrlOrTitle(url, title) {
   return null;
 }
 
-function findTabByService(serviceKey) {
-  if (tabs.has(serviceKey)) return tabs.get(serviceKey);
-  for (const tab of tabs.values()) {
-    if (tab.key === serviceKey) return tab;
+function getLiveTabUrl(tab) {
+  try {
+    if (tab && tab.view && !tab.view.webContents.isDestroyed()) {
+      return tab.view.webContents.getURL() || tab.url || '';
+    }
+  } catch {
+    // ignore
   }
+  return (tab && tab.url) || '';
+}
+
+function getLiveTabService(tab) {
+  const liveUrl = getLiveTabUrl(tab);
+  try {
+    const byHost = classifyServiceHost(new URL(liveUrl).hostname);
+    if (byHost) return byHost;
+  } catch {
+    // ignore
+  }
+  // 호스트가 아직 about:blank 등일 때만 기존 key 참고
+  if (!liveUrl || liveUrl === 'about:blank') {
+    if (tab && (tab.key === 'portal' || tab.key === 'neis' || tab.key === 'edufine')) {
+      return tab.key;
+    }
+  }
+  return classifyServiceByUrlOrTitle(liveUrl, tab ? tab.title : '');
+}
+
+function findTabByService(serviceKey) {
+  // 1순위: 실제 현재 URL 호스트가 정확히 해당 서비스인 탭 (eduptl.kr 탭이 나이스로 오인되는 버그 원천 차단)
   for (const tab of tabs.values()) {
-    if (classifyServiceByUrlOrTitle(tab.url, tab.title) === serviceKey) return tab;
+    if (getLiveTabService(tab) === serviceKey) return tab;
   }
   return null;
 }
@@ -288,12 +364,22 @@ function wireTabEvents(tabObj) {
   const serviceTitleMap = { portal: '업무포털', neis: '나이스', edufine: 'K-에듀파인' };
 
   const promoteServiceIfMatched = (navUrl, pageTitle) => {
-    const detected = classifyServiceByUrlOrTitle(navUrl || tabObj.url, pageTitle || tabObj.title);
-    if (detected && (detected === 'neis' || detected === 'edufine')) {
-      if (tabObj.key !== detected) {
+    const urlToCheck = navUrl || getLiveTabUrl(tabObj);
+    let detected = null;
+    try {
+      detected = classifyServiceHost(new URL(urlToCheck).hostname);
+    } catch {
+      detected = null;
+    }
+    if (!detected) {
+      detected = classifyServiceByUrlOrTitle(urlToCheck, pageTitle || tabObj.title);
+    }
+    // portal(eduptl.kr)로 리다이렉트된 탭도 정확히 '업무포털'로 되돌림
+    if (detected === 'portal' || detected === 'neis' || detected === 'edufine') {
+      if (tabObj.key !== detected || tabObj.title !== serviceTitleMap[detected]) {
         tabObj.key = detected;
         tabObj.isService = true;
-        tabObj.title = serviceTitleMap[detected] || tabObj.title;
+        tabObj.title = serviceTitleMap[detected];
       }
     }
   };
@@ -398,7 +484,6 @@ function wireTabEvents(tabObj) {
           contextIsolation: true,
           nodeIntegration: false,
           sandbox: true,
-          backgroundThrottling: false,
         },
       },
       createWindow: (options) => adoptPopupIntoTab(options, popupUrl),
@@ -410,16 +495,18 @@ function adoptPopupIntoTab(options, popupUrl) {
   const ses = session.fromPartition(PARTITION);
   ses.setUserAgent(getCleanChromeUserAgent());
 
-  // Electron createWindow가 넘겨준 options를 그대로 전달해야 POST 토큰·window.opener가 100% 유지됩니다.
-  const view = new WebContentsView(options || {
-    webPreferences: {
-      partition: PARTITION,
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true,
-      backgroundThrottling: false,
-    },
-  });
+  // Electron 35 WebContentsViewConstructorOptions: options.webContents가 있으면 명시적으로 채택해 SSO POST/opener 보존
+  const viewOptions = (options && options.webContents)
+    ? { webContents: options.webContents }
+    : (options || {
+      webPreferences: {
+        partition: PARTITION,
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+      },
+    });
+  const view = new WebContentsView(viewOptions);
 
   const wc = view.webContents;
   wc.setUserAgent(getCleanChromeUserAgent());
@@ -427,16 +514,14 @@ function adoptPopupIntoTab(options, popupUrl) {
   const detected = classifyServiceByUrlOrTitle(popupUrl, '');
   const serviceTitleMap = { portal: '업무포털', neis: '나이스', edufine: 'K-에듀파인' };
 
-  // 기존에 동일 서비스(예: 미로그인 상태의 나이스 탭)가 열려 있다면 새 SSO 탭으로 교체
+  // 기존에 동일 서비스 탭이 열려 있더라도, 같은 서비스 안에서 열린 하위 팝업(예: K-에듀파인 → 학교회계)은 새 탭으로 공존 허용
   if (detected === 'neis' || detected === 'edufine') {
-    const prev = findTabByService(detected);
-    if (prev) closeTab(prev.id);
     if (popupUrl && /^https?:\/\//i.test(popupUrl)) {
       maybeLearnUrlFromNavigation(popupUrl);
     }
   }
 
-  const tabId = (detected === 'neis' || detected === 'edufine') ? detected : `popup-${Date.now()}`;
+  const tabId = (detected && !tabs.has(detected)) ? detected : `popup-${Date.now()}`;
   const tabObj = {
     id: tabId,
     key: detected || 'web',
@@ -488,7 +573,6 @@ function createOrFocusTab({ id, key, title, url, isService = false }) {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
-      backgroundThrottling: false,
     },
   });
 
@@ -620,72 +704,81 @@ function applyWindowMode(nextMode) {
 }
 
 async function runKeepAliveAcrossServices(manualTrigger = false) {
+  if (keepAliveRunning) return;
   const cfg = store.getAll();
   keepAliveStatus.enabled = Boolean(cfg.keepAlive && cfg.keepAlive.enabled);
   if (!keepAliveStatus.enabled && !manualTrigger) return;
 
-  const serviceTabs = Array.from(tabs.values()).filter((t) => t.isService || t.key === 'portal' || t.key === 'neis' || t.key === 'edufine');
-  const fallbackMs = Math.max(5, Number(cfg.keepAlive.fallbackIntervalMinutes) || 20) * 60 * 1000;
-  const now = Date.now();
-  const forceFallback = manualTrigger || (now - keepAliveStatus.lastFallbackAt >= fallbackMs);
-
-  let anyExtended = false;
-  let bestRemaining = null;
-  let sawAnyTimer = false;
-  let reason = '';
-
-  for (const tab of serviceTabs) {
-    if (!tab || tab.view.webContents.isDestroyed()) continue;
-    try {
-      const res = await runKeepAliveCheck(tab.view.webContents, {
-        thresholdMinutes: cfg.keepAlive.thresholdMinutes,
-        autoConfirmDialog: cfg.keepAlive.autoConfirmDialog,
-        forceFallback,
-      });
-      if (res.sawTimer) sawAnyTimer = true;
-      if (res.remainingSeconds !== null && (bestRemaining === null || res.remainingSeconds < bestRemaining)) {
-        bestRemaining = res.remainingSeconds;
-      }
-      if (res.extended) {
-        anyExtended = true;
-        reason = `[${tab.title}] ${res.reason}`;
-      }
-    } catch {
-      // ignore
+  const serviceTabs = Array.from(tabs.values()).filter(
+    (t) => !t.isLoading && (t.isService || t.key === 'portal' || t.key === 'neis' || t.key === 'edufine'),
+  );
+  if (serviceTabs.length === 0) {
+    if (manualTrigger) {
+      sendToast('먼저 업무포털·나이스·K-에듀파인을 열어 주세요.', 'info');
     }
+    return;
   }
 
-  keepAliveStatus.lastCheckAt = now;
-  keepAliveStatus.remainingSeconds = bestRemaining;
-  if (forceFallback && !sawAnyTimer) {
-    keepAliveStatus.lastFallbackAt = now;
+  keepAliveRunning = true;
+  try {
+    const fallbackMs = Math.max(5, Number(cfg.keepAlive.fallbackIntervalMinutes) || 20) * 60 * 1000;
+    const now = Date.now();
+    const forceFallback = manualTrigger || (now - keepAliveStatus.lastFallbackAt >= fallbackMs);
+
+    let anyExtended = false;
+    let bestRemaining = null;
+    let sawAnyTimer = false;
+    let reason = '';
+
+    for (const tab of serviceTabs) {
+      if (!tab || tab.view.webContents.isDestroyed()) continue;
+      try {
+        const res = await runKeepAliveCheck(tab.view.webContents, {
+          thresholdMinutes: cfg.keepAlive.thresholdMinutes,
+          autoConfirmDialog: cfg.keepAlive.autoConfirmDialog,
+          forceFallback,
+        });
+        if (res.sawTimer) sawAnyTimer = true;
+        if (res.remainingSeconds !== null && (bestRemaining === null || res.remainingSeconds < bestRemaining)) {
+          bestRemaining = res.remainingSeconds;
+        }
+        if (res.extended) {
+          anyExtended = true;
+          reason = `[${tab.title}] ${res.reason}`;
+        }
+      } catch {
+        // ignore
+      }
+    }
+
+    keepAliveStatus.lastCheckAt = now;
+    keepAliveStatus.remainingSeconds = bestRemaining;
+    if (forceFallback && !sawAnyTimer) {
+      keepAliveStatus.lastFallbackAt = now;
+    }
+    if (anyExtended) {
+      keepAliveStatus.lastExtendedAt = now;
+      keepAliveStatus.lastReason = reason;
+      keepAliveStatus.extendCount += 1;
+      sendToast(`로그인 자동 연장 완료: ${reason}`, 'success');
+    } else if (manualTrigger) {
+      sendToast('현재 화면에서 연장할 버튼이나 확인창이 아직 없습니다. (정상 유지 중)', 'info');
+    }
+    broadcastState();
+  } finally {
+    keepAliveRunning = false;
   }
-  if (anyExtended) {
-    keepAliveStatus.lastExtendedAt = now;
-    keepAliveStatus.lastReason = reason;
-    keepAliveStatus.extendCount += 1;
-    sendToast(`로그인 자동 연장 완료: ${reason}`, 'success');
-  } else if (manualTrigger) {
-    const hasOpen = serviceTabs.length > 0;
-    sendToast(
-      hasOpen
-        ? '현재 화면에서 연장할 버튼이나 확인창이 아직 없습니다. (정상 유지 중)'
-        : '먼저 업무포털·나이스·K-에듀파인을 열어 주세요.',
-      'info',
-    );
-  }
-  broadcastState();
 }
 
 function startKeepAliveScheduler() {
   if (keepAliveTimer) clearInterval(keepAliveTimer);
   keepAliveTimer = setInterval(() => {
     runKeepAliveAcrossServices(false);
-  }, 30 * 1000);
+  }, 60 * 1000);
 }
 
 function createTray() {
-  const icon = createAppIcon();
+  const icon = createAppIcon(true);
   tray = new Tray(icon);
   tray.setToolTip('마이 나이스리모컨');
 
@@ -746,7 +839,7 @@ function createMainWindow() {
     height: 860,
     frame: false,
     backgroundColor: '#f8fafc',
-    icon: createAppIcon(),
+    icon: createAppIcon(false),
     show: !process.argv.includes('--smoke-test'),
     webPreferences: {
       preload: path.join(__dirname, '..', 'preload', 'preload.js'),
@@ -797,16 +890,20 @@ function createMainWindow() {
   });
 
   mainWindow.on('resize', () => {
-    layoutActiveView();
-    broadcastState();
+    // 드래그 리사이즈 중 불필요한 IPC broadcastState 제거 → 프리징 방지
+    if (resizeLayoutTimer) clearTimeout(resizeLayoutTimer);
+    resizeLayoutTimer = setTimeout(() => {
+      resizeLayoutTimer = null;
+      layoutActiveView();
+    }, 16);
   });
   mainWindow.on('maximize', () => {
     layoutActiveView();
-    broadcastState();
+    broadcastState(true);
   });
   mainWindow.on('unmaximize', () => {
     layoutActiveView();
-    broadcastState();
+    broadcastState(true);
   });
 
   mainWindow.on('close', (e) => {
@@ -952,21 +1049,72 @@ async function handleButtonTrigger(buttonId, opts = {}) {
       return;
     }
 
-    const runNavOnTab = async (targetTab) => {
-      if (!targetTab || targetTab.view.webContents.isDestroyed()) return;
-      const res = await navigateToMenuInView(targetTab.view.webContents, {
-        menuId: btn.menuId,
-        menuPath: btn.menuPath,
-        keywords: btn.keywords,
-        label: btn.label,
-        autoClickSearch: Boolean(btn.autoClickSearch),
-      });
-      if (res && res.matched) {
+    const mySeq = ++navRequestSeq;
+    const isCancelled = () => mySeq !== navRequestSeq;
+
+    const buildNavTitle = () => {
+      const firstStep = Array.isArray(btn.menuPath) && btn.menuPath[0] ? String(btn.menuPath[0]).trim() : '';
+      if (serviceKey === 'edufine') {
+        if (firstStep === '학교회계') return `학교회계 · ${btn.label}(으)로 이동 중입니다…`;
+        return `업무관리 · ${btn.label}(으)로 이동 중입니다…`;
+      }
+      return `${serviceTitle} · ${btn.label}(으)로 이동 중입니다…`;
+    };
+
+    const runNavOnTab = async (targetTab, navOpts = {}) => {
+      if (isCancelled() || !targetTab || targetTab.view.webContents.isDestroyed()) return;
+      const getCurrentWc = () => {
+        // 대메뉴 클릭으로 새 탭(예: 학교회계)이 활성화되었으면 새 활성 탭에서 이어서 탐색
+        const active = activeTabId ? tabs.get(activeTabId) : null;
+        if (active && !active.view.webContents.isDestroyed()) return active.view.webContents;
+        if (targetTab && !targetTab.view.webContents.isDestroyed()) return targetTab.view.webContents;
+        return null;
+      };
+
+      const startWc = getCurrentWc();
+      const subtitle = Array.isArray(btn.menuPath) && btn.menuPath.length > 0 ? btn.menuPath.join(' › ') : '';
+      const navTitle = buildNavTitle();
+      sendToast(navTitle, 'info');
+      // 안내 오버레이는 비동기 병렬 표시해 탐색 시작 지연(0ms) 제거
+      showNavCurtain(startWc, { title: navTitle, subtitle }).catch(() => {});
+
+      let res = null;
+      try {
+        res = await navigateToMenuInView(getCurrentWc, {
+          menuId: btn.menuId,
+          menuPath: btn.menuPath,
+          keywords: btn.keywords,
+          label: btn.label,
+          autoClickSearch: Boolean(btn.autoClickSearch),
+          isFreshLaunch: Boolean(navOpts.isFreshLaunch),
+          isCancelled,
+        });
+      } finally {
+        const endWc = getCurrentWc();
+        // 새 버튼 클릭으로 취소된 경우에는 새 요청의 오버레이를 유지하고, 완료/종료 시에만 즉시 페이드아웃
+        if (!isCancelled()) {
+          hideNavCurtain(startWc).catch(() => {});
+          if (endWc && endWc !== startWc) hideNavCurtain(endWc).catch(() => {});
+        }
+      }
+
+      if (!res || res.status === 'cancelled' || isCancelled()) return;
+      if (res.matched) {
         sendToast(`[${serviceTitle}] "${res.matchedText || btn.label}" 메뉴를 열었습니다.`, 'success');
-      } else if (res && res.status === 'searched') {
+      } else if (res.status === 'searched') {
         sendToast(`[${serviceTitle}] 메뉴 검색창에 '${res.keyword}'을(를) 입력했습니다.`, 'info');
-      } else if (res && res.status === 'login_required') {
+      } else if (res.status === 'login_required') {
         sendToast(`[${serviceTitle}] 먼저 업무포털에 로그인한 뒤 '${btn.label}' 버튼을 눌러 주세요.`, 'warn');
+      } else if (res.status === 'partial_stop') {
+        sendToast(
+          `[${serviceTitle}] '${(res.clickedSteps || []).join(' > ')}'까지 열었지만 '${res.stoppedAt}' 항목을 찾지 못했습니다.`,
+          'info',
+        );
+      } else if (res.status === 'first_not_found') {
+        sendToast(
+          `[${serviceTitle}] 첫 단계 '${res.stoppedAt}' 메뉴를 화면에서 찾지 못했습니다.`,
+          'warn',
+        );
       } else {
         sendToast(
           `[${serviceTitle}] '${btn.label}' 메뉴가 현재 화면에 없습니다. ≡ 편집에서 경로나 키워드를 확인해 보세요.`,
@@ -975,77 +1123,143 @@ async function handleButtonTrigger(buttonId, opts = {}) {
       }
     };
 
-    // 1) 이미 열려 있는 해당 서비스 탭(SSO 채택 탭 포함)이 있으면 즉시 전환 후 이동
-    let targetTab = findTabByService(serviceKey);
+    // SSO 리다이렉트(login.do / sso 등)와 넥사크로·eXBuilder6 초기 부팅이 끝나 실제 메뉴가 뜰 때까지 대기
+    const waitForServiceUiReady = async (tab, maxWaitMs = 15000) => {
+      const t0 = Date.now();
+      let comboSeenAt = 0;
+      let loginPageSeenAt = 0;
+      let lastCurtainUrl = '';
+      const navTitle = buildNavTitle();
+      const subtitle = Array.isArray(btn.menuPath) && btn.menuPath.length > 0 ? btn.menuPath.join(' › ') : '';
+
+      while (Date.now() - t0 < maxWaitMs) {
+        if (isCancelled()) return { ready: false, cancelled: true };
+        const liveSvcTab = findTabByService(serviceKey);
+        if (liveSvcTab && (!tab || tab.view.webContents.isDestroyed() || getLiveTabService(tab) !== serviceKey)) {
+          tab = liveSvcTab;
+        }
+        if (!tab || tab.view.webContents.isDestroyed()) {
+          await new Promise((r) => setTimeout(r, 150));
+          continue;
+        }
+
+        const curUrl = getLiveTabUrl(tab);
+        const curSvc = getLiveTabService(tab);
+        const isRedirectLike = !curUrl || curUrl === 'about:blank'
+          || (curSvc !== serviceKey)
+          || (/sso|redirect|authcheck/i.test(curUrl) && !/main\.(do|jsp)/i.test(curUrl));
+
+        if (!isRedirectLike) {
+          if (!tab.isLoading && curUrl !== lastCurtainUrl) {
+            lastCurtainUrl = curUrl;
+            showNavCurtain(tab.view.webContents, { title: navTitle, subtitle }).catch(() => {});
+          }
+          const probe = await isServiceUiReady(tab.view.webContents, serviceKey);
+          if (isCancelled()) return { ready: false, cancelled: true };
+          if (probe && probe.ready) {
+            await new Promise((r) => setTimeout(r, tab.isLoading ? 120 : 60));
+            return { ready: true, tab };
+          }
+          if (probe && probe.comboMounted) {
+            if (!comboSeenAt) comboSeenAt = Date.now();
+            if (Date.now() - comboSeenAt >= 300) {
+              return { ready: true, tab };
+            }
+          }
+          if (!tab.isLoading && probe && probe.loginPage && /login/i.test(curUrl)) {
+            if (!loginPageSeenAt) loginPageSeenAt = Date.now();
+            // 자동 SSO 리다이렉트가 아닌 실제 로그인 입력창에 3.5초 이상 머물면 조기 종료
+            if (Date.now() - loginPageSeenAt >= 3500) {
+              return { ready: false, loginPage: true, tab };
+            }
+          } else {
+            loginPageSeenAt = 0;
+          }
+        }
+        await new Promise((r) => setTimeout(r, 90));
+      }
+      return { ready: false, timeout: true, tab };
+    };
+
+    // 1) 이미 열려 있고 실제 호스트가 해당 서비스(neis.go.kr / klef.*)인 탭이 있으면 지연 없이 즉시 전환 후 메뉴 이동
+    const targetTab = findTabByService(serviceKey);
     if (targetTab) {
       activeTabId = targetTab.id;
       if (windowMode !== 'expanded') applyWindowMode('expanded');
       else layoutActiveView();
-      broadcastState();
+      broadcastState(true);
 
       if (!targetTab.isLoading) {
         await runNavOnTab(targetTab);
       } else {
-        targetTab.view.webContents.once('did-finish-load', () => setTimeout(() => runNavOnTab(targetTab), 200));
+        await waitForServiceUiReady(targetTab, 12000);
+        if (!isCancelled()) await runNavOnTab(targetTab, { isFreshLaunch: true });
       }
       return;
     }
 
-    // 2) 현재 보고 있는 탭(예: EVPN 내부 화면)에 이미 메뉴가 들어 있으면 새 탭을 열지 않고 바로 실행
-    const currentTab = activeTabId ? tabs.get(activeTabId) : null;
-    if (currentTab && !currentTab.view.webContents.isDestroyed()) {
-      const quickTry = await navigateToMenuInView(currentTab.view.webContents, {
-        menuId: btn.menuId,
-        menuPath: btn.menuPath,
-        keywords: btn.keywords,
-        label: btn.label,
-        autoClickSearch: Boolean(btn.autoClickSearch),
-      });
-      if (quickTry && quickTry.matched) {
-        sendToast(`[${serviceTitle}] "${quickTry.matchedText || btn.label}" 메뉴를 열었습니다.`, 'success');
-        return;
-      }
-    }
-
-    // 3) 업무포털 탭이 열려 있으면 직접 URL로 암호를 다시 묻지 않고, 업무포털 내부 SSO 버튼으로 실행!
+    // 2) 업무포털(*.eduptl.kr) 탭이 열려 있으면 업무포털 안의 [나이스] / [K-에듀파인] SSO 버튼을 눌러 실행!
     const portalTab = findTabByService('portal');
     if (portalTab && !portalTab.view.webContents.isDestroyed()) {
       activeTabId = portalTab.id;
       if (windowMode !== 'expanded') applyWindowMode('expanded');
       else layoutActiveView();
-      broadcastState();
+      broadcastState(true);
 
       const prevTabIds = new Set(tabs.keys());
       const launched = await launchServiceInPortalView(portalTab.view.webContents, serviceKey);
+      if (isCancelled()) return;
+
       if (launched && launched.matched) {
-        sendToast(`업무포털에서 ${serviceTitle}을(를) SSO로 여는 중…`, 'info');
-        // 새 SSO 탭이 채택되거나 로드될 때까지 최대 7초 대기 후 자동 메뉴 이동
+        sendToast(`업무포털에서 [${launched.matchedText || serviceTitle}]을(를) 여는 중…`, 'info');
+        // 새 SSO 팝업 탭이 채택되고 리다이렉트·넥사크로/나이스 메뉴 부팅이 끝날 때까지 대기 후 1클릭 자동 이동
         const start = Date.now();
         const waitForSsoTab = async () => {
-          while (Date.now() - start < 7000) {
-            const newlyAdopted = findTabByService(serviceKey)
+          let adoptedTab = null;
+          while (Date.now() - start < 10000) {
+            if (isCancelled()) return;
+            adoptedTab = findTabByService(serviceKey)
               || Array.from(tabs.values()).find((t) => !prevTabIds.has(t.id));
-            if (newlyAdopted && !newlyAdopted.isLoading && newlyAdopted.url !== 'about:blank') {
-              await new Promise((r) => setTimeout(r, 350));
-              await runNavOnTab(newlyAdopted);
+            if (adoptedTab) break;
+            await new Promise((r) => setTimeout(r, 140));
+          }
+          if (isCancelled()) return;
+
+          if (adoptedTab) {
+            const uiState = await waitForServiceUiReady(adoptedTab, 16000);
+            if (isCancelled()) return;
+            const finalTab = (uiState && uiState.tab) || adoptedTab;
+            if (uiState.loginPage) {
+              await hideNavCurtain(finalTab.view.webContents);
+              sendToast(`[${serviceTitle}] 로그인이 필요합니다. 로그인 후 '${btn.label}' 버튼을 눌러 주세요.`, 'warn');
               return;
             }
-            await new Promise((r) => setTimeout(r, 150));
+            await runNavOnTab(finalTab, { isFreshLaunch: true });
+            return;
           }
-          const fallbackTab = findTabByService(serviceKey) || (activeTabId ? tabs.get(activeTabId) : null);
-          if (fallbackTab) await runNavOnTab(fallbackTab);
+
+          // SSO 팝업이 뜨지 않았다면 동일 로그인 세션 쿠키로 직접 서비스 탭 열기
+          const fallbackDirect = createOrFocusTab({
+            id: `${serviceKey}-${Date.now()}`,
+            key: serviceKey,
+            title: serviceTitle,
+            url,
+            isService: true,
+          });
+          await waitForServiceUiReady(fallbackDirect, 15000);
+          if (!isCancelled()) await runNavOnTab(fallbackDirect, { isFreshLaunch: true });
         };
         waitForSsoTab();
         return;
       }
 
       if (launched && launched.loginLike) {
-        sendToast(`먼저 업무포털에 로그인해 주세요! 로그인 후 '${btn.label}' 버튼을 누르면 암호 없이 이동합니다.`, 'warn');
+        sendToast(`먼저 업무포털에 로그인해 주세요! 로그인 후 '${btn.label}' 버튼을 누르면 바로 이동합니다.`, 'warn');
         return;
       }
     }
 
-    // 4) 업무포털 자체가 아직 안 열려 있으면 암호 중복 입력을 막기 위해 업무포털부터 열기 안내
+    // 3) 업무포털 자체가 아직 안 열려 있으면 암호 중복 입력을 막기 위해 업무포털부터 열기
     if (!portalTab) {
       const portalUrl = getServiceUrl('portal');
       createOrFocusTab({
@@ -1059,16 +1273,16 @@ async function handleButtonTrigger(buttonId, opts = {}) {
       return;
     }
 
-    // 5) 업무포털에서 SSO 버튼을 못 찾았을 때만 직접 서비스 주소로 열기
+    // 4) 업무포털에서 SSO 버튼을 못 찾았을 때는 동일 세션 쿠키로 직접 서비스 탭 열기
     const directTab = createOrFocusTab({
-      id: serviceKey,
+      id: `${serviceKey}-${Date.now()}`,
       key: serviceKey,
       title: serviceTitle,
       url,
       isService: true,
     });
-    directTab.view.webContents.once('did-finish-load', () => {
-      setTimeout(() => runNavOnTab(directTab), 250);
+    waitForServiceUiReady(directTab, 15000).then(() => {
+      if (!isCancelled()) runNavOnTab(directTab, { isFreshLaunch: true });
     });
   }
 }
@@ -1112,21 +1326,25 @@ function registerIpcHandlers() {
   ipcMain.handle('config:update', (_e, patch) => {
     const prevTheme = store.getAll().theme;
     const prevSize = store.getAll().buttonSize;
+    const prevLayout = store.getAll().toolbarLayout;
     const updated = store.update(patch);
 
+    if (prevLayout !== updated.toolbarLayout) {
+      measuredToolbarHeight = null;
+    }
     keepAliveStatus.enabled = Boolean(updated.keepAlive && updated.keepAlive.enabled);
 
     if (mainWindow && !mainWindow.isDestroyed()) {
       if (windowMode === 'mini' || windowMode === 'fold') {
         mainWindow.setAlwaysOnTop(Boolean(updated.alwaysOnTop), 'screen-saver');
       }
-      if (windowMode === 'mini' && (prevTheme !== updated.theme || prevSize !== updated.buttonSize)) {
+      if (windowMode === 'mini' && (prevTheme !== updated.theme || prevSize !== updated.buttonSize || prevLayout !== updated.toolbarLayout)) {
         applyWindowMode('mini');
       } else {
         layoutActiveView();
       }
     }
-    broadcastState();
+    broadcastState(true);
     return updated;
   });
 
@@ -1180,6 +1398,8 @@ function registerIpcHandlers() {
   });
 
   ipcMain.on('layout:toolbarHeight', (_e, height) => {
+    const cfg = store.getAll();
+    if (cfg.toolbarLayout !== 'two-row') return;
     const h = Math.round(Number(height) || 0);
     if (h < 40 || h > 240 || h === measuredToolbarHeight) return;
     measuredToolbarHeight = h;

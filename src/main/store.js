@@ -9,7 +9,45 @@ function deepClone(obj) {
 /**
  * 이전 버전 설정 → 최신 기본 버튼 프리셋 반영 (사용자가 추가한 버튼·그룹은 그대로 유지)
  */
-const RETIRED_DEFAULT_IDS = ['btn-custom-gdrive', 'btn-custom-docs'];
+const RETIRED_DEFAULT_IDS = [
+  'btn-custom-gdrive',
+  'btn-custom-docs',
+  'btn-site-schoolinfo',
+  'btn-site-edunet',
+  'btn-site-gdrive',
+  'btn-site-moe',
+  'btn-custom-notepad',
+  'btn-edu-official',
+  'btn-edu-form',
+  'btn-neis-subject',
+  'btn-neis-record',
+];
+
+const V8_EDUFINE_REFRESH_IDS = new Set([
+  'btn-edu-approve',
+  'btn-edu-progress',
+  'btn-edu-gongram',
+  'btn-edu-draft',
+  'btn-edu-drafted',
+  'btn-edu-ledger',
+]);
+
+const V9_REFRESH_IDS = new Set([
+  'btn-edu-pumui',
+]);
+
+const V16_NEIS_REFRESH_IDS = new Set([
+  'btn-neis-attendance-subject',
+  'btn-neis-leave',
+  'btn-neis-daily',
+  'btn-neis-trip',
+]);
+
+const V14_NEIS_REFRESH_IDS = new Set([
+  'btn-neis-daily',
+  'btn-neis-trip',
+  'btn-neis-pay',
+]);
 
 function migrateConfig(saved) {
   if (!saved || typeof saved !== 'object') return saved;
@@ -26,12 +64,19 @@ function migrateConfig(saved) {
         const def = defaultsById.get(b.id);
         if (!def) return b;
         // 기본 버튼은 메뉴 키워드·색상을 최신 프리셋으로, 이름·표시여부·메뉴ID는 사용자 값 유지
+        const refreshPath = (fromVersion < 8 && V8_EDUFINE_REFRESH_IDS.has(b.id))
+          || (fromVersion < 9 && V9_REFRESH_IDS.has(b.id))
+          || (fromVersion < 14 && V14_NEIS_REFRESH_IDS.has(b.id))
+          || (fromVersion < 15 && b.id === 'btn-neis-attendance')
+          || (fromVersion < 16 && V16_NEIS_REFRESH_IDS.has(b.id))
+          || (fromVersion < 18 && (b.id === 'btn-neis-attendance' || b.id === 'btn-neis-attendance-subject'));
+        const refreshLabel = fromVersion < 11 && b.id === 'btn-neis-attendance' && b.label === '출결';
         return {
           ...def,
-          label: b.label || def.label,
+          label: refreshLabel ? def.label : (b.label || def.label),
           enabled: b.enabled !== false,
           menuId: b.menuId || def.menuId || '',
-          menuPath: (Array.isArray(b.menuPath) && b.menuPath.length > 0) ? b.menuPath : (def.menuPath || []),
+          menuPath: (!refreshPath && Array.isArray(b.menuPath) && b.menuPath.length > 0) ? b.menuPath : (def.menuPath || []),
           groupId: b.groupId || def.groupId,
         };
       });
@@ -57,6 +102,32 @@ function migrateConfig(saved) {
       }
       existingIds.add(def.id);
     }
+    // v7: K-에듀파인 그룹에서 결재 → 진행 → 공람을 맨 앞으로 정렬
+    if (fromVersion < 7) {
+      const priorityIds = ['btn-edu-approve', 'btn-edu-progress', 'btn-edu-gongram'];
+      const eduIndices = kept
+        .map((b, i) => (b.groupId === 'grp-edufine' ? i : -1))
+        .filter((i) => i !== -1);
+      if (eduIndices.length > 0) {
+        const eduBtns = eduIndices.map((i) => kept[i]);
+        const head = priorityIds
+          .map((pid) => eduBtns.find((b) => b.id === pid))
+          .filter(Boolean);
+        const rest = eduBtns.filter((b) => !priorityIds.includes(b.id));
+        const reordered = [...head, ...rest];
+        eduIndices.forEach((slotIdx, idx) => {
+          kept[slotIdx] = reordered[idx];
+        });
+      }
+    }
+    // v10: 사용자가 임시로 추가했던 중복 '품의등록' 버튼 제거 ('품의' 기본 버튼은 유지)
+    if (fromVersion < 10) {
+      for (let i = kept.length - 1; i >= 0; i--) {
+        if (kept[i] && kept[i].id !== 'btn-edu-pumui' && (kept[i].label || '').trim() === '품의등록') {
+          kept.splice(i, 1);
+        }
+      }
+    }
     next.buttons = kept;
   }
 
@@ -73,6 +144,15 @@ function migrateConfig(saved) {
         } else {
           updatedGroups.push(deepClone(defGrp));
         }
+      }
+    }
+    // v6: 불필요한 사이트 버튼 정리 후 1줄 표시로 전환 및 빈 grp-custom 그룹 제거
+    if (fromVersion < 6) {
+      next.toolbarLayout = 'single-row';
+      const hasCustomBtns = Array.isArray(next.buttons) && next.buttons.some((b) => b.groupId === 'grp-custom');
+      if (!hasCustomBtns) {
+        const idx = updatedGroups.findIndex((g) => g.id === 'grp-custom');
+        if (idx !== -1) updatedGroups.splice(idx, 1);
       }
     }
     next.groups = updatedGroups;

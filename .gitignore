@@ -1,5 +1,7 @@
 node_modules/
 dist/
 *.log
+*.lnk
+klef-debug.json
 .DS_Store
 Thumbs.db
