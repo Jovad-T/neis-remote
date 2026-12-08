@@ -13,17 +13,21 @@ const {
   nativeImage,
   screen,
   session,
+  clipboard,
 } = require('electron');
 
 const { EDUCATION_OFFICES, getOfficeByCode } = require('../data/educationOffices');
 const { COLOR_PRESETS, THEMES } = require('../data/defaults');
+const { DOC_TYPES, BUILTIN_PRESETS, COMMON_PHRASES } = require('../data/docMakerDefaults');
 const { ConfigStore } = require('./store');
+const { buildDocxBuffer, listGeminiModels, generateAiDraft } = require('./docMakerService');
 const {
   runKeepAliveCheck,
   scanMenusInView,
   navigateToMenuInView,
   launchServiceInPortalView,
   isServiceUiReady,
+  fillEdufineFieldsInView,
   showNavCurtain,
   hideNavCurtain,
 } = require('./webAutomation');
@@ -609,6 +613,66 @@ function createOrFocusTab({ id, key, title, url, isService = false }) {
   return tabObj;
 }
 
+function createOrFocusToolTab({ id, title, htmlPath, preloadPath }) {
+  if (tabs.has(id)) {
+    const existing = tabs.get(id);
+    activeTabId = id;
+    if (windowMode !== 'expanded') {
+      applyWindowMode('expanded');
+    } else {
+      layoutActiveView();
+    }
+    broadcastState(true);
+    return existing;
+  }
+
+  const view = new WebContentsView({
+    webPreferences: {
+      preload: preloadPath,
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+
+  const wc = view.webContents;
+  const tabObj = {
+    id,
+    key: 'tool',
+    title: title || '내장 도구',
+    url: `tool://${id}`,
+    isService: false,
+    isTool: true,
+    view,
+    canGoBack: false,
+    canGoForward: false,
+    isLoading: true,
+  };
+
+  tabs.set(id, tabObj);
+  mainWindow.contentView.addChildView(view);
+
+  wc.on('did-finish-load', () => {
+    tabObj.isLoading = false;
+    broadcastState();
+  });
+  wc.setWindowOpenHandler(({ url }) => {
+    if (url && /^https?:\/\//i.test(url)) shell.openExternal(url).catch(() => {});
+    return { action: 'deny' };
+  });
+
+  activeTabId = id;
+  wc.loadFile(htmlPath).catch(() => {});
+
+  if (windowMode !== 'expanded') {
+    applyWindowMode('expanded');
+  } else {
+    layoutActiveView();
+  }
+  broadcastState(true);
+  return tabObj;
+}
+
 function closeTab(tabId) {
   const tab = tabs.get(tabId);
   if (!tab) return;
@@ -977,6 +1041,15 @@ async function handleButtonTrigger(buttonId, opts = {}) {
       await openLocalAppOrPath(btn.localPath);
       return;
     }
+    if (btn.toolId === 'doc-maker') {
+      createOrFocusToolTab({
+        id: 'tool-doc-maker',
+        title: '📝 공문/품의 메이커',
+        htmlPath: path.join(__dirname, '..', 'renderer', 'tools', 'doc-maker.html'),
+        preloadPath: path.join(__dirname, '..', 'preload', 'docMakerPreload.js'),
+      });
+      return;
+    }
     sendToast(`🛠️ '${btn.label}' 도구는 연결 대기 중입니다. 추후 내장 도구를 연결하거나 ≡ 편집에서 링크·프로그램을 지정할 수 있습니다.`, 'info');
     return;
   }
@@ -1064,9 +1137,11 @@ async function handleButtonTrigger(buttonId, opts = {}) {
     const runNavOnTab = async (targetTab, navOpts = {}) => {
       if (isCancelled() || !targetTab || targetTab.view.webContents.isDestroyed()) return;
       const getCurrentWc = () => {
-        // 대메뉴 클릭으로 새 탭(예: 학교회계)이 활성화되었으면 새 활성 탭에서 이어서 탐색
+        // 같은 서비스에서 열린 새 탭(예: 에듀파인 하위 팝업)만 따라가고, 내장 도구 탭(공문 메이커 등)이나 다른 서비스 탭은 절대 오인하지 않음
         const active = activeTabId ? tabs.get(activeTabId) : null;
-        if (active && !active.view.webContents.isDestroyed()) return active.view.webContents;
+        if (active && !active.isTool && !active.view.webContents.isDestroyed() && getLiveTabService(active) === serviceKey) {
+          return active.view.webContents;
+        }
         if (targetTab && !targetTab.view.webContents.isDestroyed()) return targetTab.view.webContents;
         return null;
       };
@@ -1565,6 +1640,117 @@ function registerIpcHandlers() {
   ipcMain.handle('keepAlive:extendNow', async () => {
     await runKeepAliveAcrossServices(true);
     return keepAliveStatus;
+  });
+
+  // ==================== 내장 도구: 📝 공문/품의 메이커 IPC ====================
+  ipcMain.handle('docMaker:init', () => ({
+    state: store.getDocMakerState(),
+    docTypes: DOC_TYPES,
+    presets: BUILTIN_PRESETS,
+    commonPhrases: COMMON_PHRASES,
+  }));
+
+  ipcMain.handle('docMaker:save', (_e, patch) => {
+    const next = store.updateDocMakerState(patch || {});
+    return { ok: true, state: next };
+  });
+
+  ipcMain.handle('docMaker:copyRich', (_e, payload = {}) => {
+    const text = String(payload.text || '');
+    const html = String(payload.html || '');
+    if (html) {
+      clipboard.write({ text, html });
+    } else {
+      clipboard.writeText(text);
+    }
+    return { ok: true };
+  });
+
+  ipcMain.handle('docMaker:exportDocx', async (_e, payload = {}) => {
+    const safeName = String(payload.title || '공문서')
+      .replace(/[\\/:*?"<>|]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 60) || '공문서';
+    const { canceled, filePath } = await dialog.showSaveDialog(mainWindow, {
+      title: 'Word / 한글(.docx) 문서로 저장',
+      defaultPath: `${safeName}.docx`,
+      filters: [{ name: 'Word / 한글 호환 문서 (*.docx)', extensions: ['docx'] }],
+    });
+    if (canceled || !filePath) return { ok: false, canceled: true };
+    try {
+      const buf = buildDocxBuffer(payload);
+      fs.writeFileSync(filePath, buf);
+      sendToast(`문서를 저장했습니다: ${path.basename(filePath)}`, 'success');
+      return { ok: true, filePath };
+    } catch (err) {
+      sendToast(`문서 저장 실패: ${err.message}`, 'error');
+      return { ok: false, error: err.message };
+    }
+  });
+
+  ipcMain.handle('docMaker:listModels', async (_e, payload = {}) => {
+    const curState = store.getDocMakerState();
+    const apiKey = payload.apiKey !== undefined ? payload.apiKey : curState.geminiApiKey;
+    return listGeminiModels(apiKey, { forceRefresh: Boolean(payload.forceRefresh) });
+  });
+
+  ipcMain.handle('docMaker:ai', async (_e, req = {}) => {
+    const curState = store.getDocMakerState();
+    const apiKey = req.apiKey !== undefined ? req.apiKey : curState.geminiApiKey;
+    const model = req.model || curState.geminiModel || 'auto';
+    return generateAiDraft({
+      apiKey,
+      model,
+      docType: req.docType,
+      prompt: req.prompt,
+      profile: req.profile || curState.profile,
+      currentData: req.currentData || {},
+      mode: req.mode || 'draft',
+    });
+  });
+
+  ipcMain.handle('docMaker:openInEdufine', async (_e, payload = {}) => {
+    const target = payload.target === 'pumui' ? 'pumui' : 'draft';
+    const title = String(payload.title || '').trim();
+    const bodyText = String(payload.bodyText || '');
+    const htmlText = String(payload.htmlText || '');
+
+    // 먼저 클립보드에 복사 (웹한글기안기·넥사크로 어디서든 Ctrl+V 즉시 가능)
+    if (htmlText) {
+      clipboard.write({ text: bodyText, html: htmlText });
+    } else {
+      clipboard.writeText(bodyText);
+    }
+
+    const btnId = target === 'pumui' ? 'btn-edu-pumui' : 'btn-edu-draft';
+    await handleButtonTrigger(btnId, {});
+
+    // K-에듀파인 화면이 열려 있으면 입력칸(제목·개요/본문) 자동 채우기 1회 시도
+    setTimeout(async () => {
+      try {
+        const eduTab = findTabByService('edufine') || tabs.get(activeTabId);
+        if (!eduTab || eduTab.view.webContents.isDestroyed()) return;
+        const filled = await fillEdufineFieldsInView(eduTab.view.webContents, {
+          target,
+          title,
+          bodyText,
+        });
+        if (filled.filledTitle && filled.filledBody) {
+          sendToast('K-에듀파인 제목·내용을 자동 채웠습니다! (클립보드 복사 완료)', 'success');
+        } else if (filled.filledTitle) {
+          sendToast('K-에듀파인 제목을 자동 채웠습니다! 본문은 Ctrl+V로 바로 붙여넣으세요.', 'success');
+        } else if (filled.filledBody) {
+          sendToast('K-에듀파인 내용을 자동 채웠습니다! (클립보드 복사 완료)', 'success');
+        } else {
+          sendToast('클립보드에 복사했습니다! K-에듀파인 편집창에서 Ctrl+V로 바로 붙여넣으세요.', 'info');
+        }
+      } catch {
+        // ignore
+      }
+    }, 1100);
+
+    return { ok: true };
   });
 }
 

@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:;" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>공문 · 품의 스튜디오 — 마이 나이스리모컨</title>
+  <link rel="stylesheet" href="./doc-maker.css" />
+</head>
+<body>
+  <div class="studio-shell">
+    <!-- 좌측 수직 스튜디오 레일 (마이 나이스리모컨 독자 디자인) -->
+    <aside class="studio-rail" aria-label="문서 유형 및 도구">
+      <div class="rail-brand" title="마이 나이스리모컨 · 공문/품의 스튜디오">
+        <img src="../../assets/icon.png" alt="마이 나이스리모컨" class="rail-logo" width="36" height="36" />
+      </div>
+
+      <nav class="rail-nav" id="docTypeTabs" aria-label="문서 유형">
+        <!-- JS 동적 렌더링 -->
+      </nav>
+
+      <div class="rail-spacer"></div>
+
+      <div class="rail-utils">
+        <button class="rail-util-btn" id="btnOpenRules" title="행정업무운영편람 띄어쓰기·들여쓰기 규정">
+          <span>📐</span>
+          <small>규정</small>
+        </button>
+        <button class="rail-util-btn" id="profileBadge" title="우리 학교·기안자 프로필 설정">
+          <span>🏫</span>
+          <small>프로필</small>
+        </button>
+        <button class="rail-util-btn" id="btnOpenLibrary" title="저장한 내 템플릿 및 최근 문서">
+          <span>📚</span>
+          <small>보관함</small>
+          <em class="rail-badge" id="savedCountBadge">0</em>
+        </button>
+        <button class="rail-util-btn" id="btnOpenAiSettings" title="Gemini AI 연결 설정 (선택)">
+          <span>✨</span>
+          <small>AI</small>
+          <i class="rail-dot" id="aiStatusDot"></i>
+        </button>
+      </div>
+    </aside>
+
+    <!-- 중앙 작성 · 대화 수정 스튜디오 패널 -->
+    <section class="studio-drawer">
+      <header class="drawer-head">
+        <div class="drawer-head-info">
+          <div class="drawer-title-row">
+            <h1 id="activeModeBadge">일반 공문 스튜디오</h1>
+            <span class="drawer-school-tag" id="drawerSchoolTag">○○고등학교</span>
+          </div>
+          <p class="drawer-desc" id="activeModeDesc">자유 메모를 행정규정(1. 관련: ~호. / 가. / 1) / 붙임·끝.)으로 자동 조립</p>
+        </div>
+
+        <!-- 작성/메모 vs 대화 수정 세그먼트 전환 (넓고 쾌적한 입력 공간 확보) -->
+        <div class="drawer-switcher" role="tablist">
+          <button class="sw-btn active" id="btnPanelCompose" role="tab" aria-selected="true">✍ 작성 · 메모</button>
+          <button class="sw-btn" id="btnPanelChat" role="tab" aria-selected="false">💬 대화 수정 <span class="sw-pill" id="chatStatusPill">준비</span></button>
+        </div>
+      </header>
+
+      <!-- 패널 A: 작성 · 메모 / 품목표 / 일정표 -->
+      <div class="drawer-body" id="panelCompose">
+        <div class="preset-band">
+          <div class="band-head">
+            <span class="band-label">⚡ 학교 실전 프리셋</span>
+            <div class="band-actions">
+              <button class="ghost-mini" id="btnFillExample">🪄 예시</button>
+              <button class="ghost-mini amber" id="btnSaveAsTemplate">⭐ 저장</button>
+              <button class="ghost-mini danger" id="btnClearForm">🗑 비우기</button>
+            </div>
+          </div>
+          <div class="dm-preset-chips" id="presetChips"></div>
+        </div>
+
+        <div class="compose-card">
+          <div class="compose-title" id="inputCardTitle">제목과 핵심 메모만 가볍게 적어보세요</div>
+          <div id="formContainer"></div>
+          <button class="studio-cta" id="btnGenerateDraft">
+            ⚡ 행정 서식(1. 가. 1))으로 초안 완성
+          </button>
+        </div>
+
+        <div class="quick-chat-teaser" id="quickChatTeaser">
+          <span>💡 초안이 만들어졌나요? <strong>[💬 대화 수정]</strong>에서 "일시를 16:00으로 바꿔줘"처럼 말로 다듬어 보세요.</span>
+          <button class="teaser-btn" id="btnJumpToChat">대화 수정 →</button>
+        </div>
+      </div>
+
+      <!-- 패널 B: 공문 수정 대화 스튜디오 (전용 넓은 화면) -->
+      <div class="drawer-body hidden" id="panelChat">
+        <div class="chat-stage">
+          <div class="chat-api-banner" id="chatApiBanner">
+            <span id="chatApiBannerText">⚡ 기본 빠른 수정은 키 없이 바로 동작 · 자유 대화 AI 수정은 Gemini API 키 연결</span>
+            <button type="button" class="ghost-mini" id="btnChatOpenAi">🔑 API 키 연결</button>
+          </div>
+          <div class="dm-chat-log" id="chatLog">
+            <div class="dm-bubble bot">
+              안녕하세요! 오른쪽 문서 용지를 보시면서 <strong>"일시를 16:00으로 바꿔줘"</strong>, <strong>"더 격식있게 다듬어줘"</strong>, <strong>"붙임에 결과 서식 추가해줘"</strong>처럼 편하게 말씀해 주세요.
+            </div>
+          </div>
+
+          <div class="chat-composer">
+            <div class="dm-chat-quick" id="chatQuickChips">
+              <button class="dm-qchip" data-cmd="더 격식있고 정중한 학교 공문체로 다듬어줘">✨ 격식체 다듬기</button>
+              <button class="dm-qchip" data-cmd="관련 공문 추가해줘">📎 관련 공문 추가</button>
+              <button class="dm-qchip" data-cmd="붙임 서류 추가해줘">📄 붙임 추가</button>
+              <button class="dm-qchip" data-cmd="1) 하위항목 추가해줘">🔢 1) 하위항목</button>
+            </div>
+            <div class="dm-chat-input-row">
+              <input type="text" id="chatInput" class="dm-input" placeholder="수정할 내용을 입력하세요 (Enter로 전송)" />
+              <button class="dm-send-btn" id="btnChatSend">보내기</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 우측 A4 문서 작업대 (직접 클릭 편집 + 플로팅 액션 독) -->
+    <section class="studio-desk">
+      <!-- 상단 플로팅 액션 독 -->
+      <div class="desk-dock">
+        <div class="dock-left">
+          <span class="live-indicator"><i></i>직접 클릭 편집</span>
+          <button class="dock-btn" id="btnFixRules" title="1. 가. 1) 들여쓰기 · 관련 호. · 붙임 · 끝. 자동 정돈">📐 규정 정돈</button>
+        </div>
+
+        <div class="dock-right">
+          <button class="dock-btn strong" id="btnCopyPlain" title="K-에듀파인 기안창용 본문 복사">📋 본문 복사</button>
+          <button class="dock-btn" id="btnCopyHwp" title="표·테두리 유지 한글(HWP) 서식 복사">📑 한글 복사</button>
+          <button class="dock-btn" id="btnExportDocx" title="Word / 한컴오피스 한글 호환 .docx 저장">💾 .docx</button>
+          <span class="dock-sep"></span>
+          <button class="dock-btn teal" id="btnSendEduDraft" title="복사 후 K-에듀파인 기안 화면 열기 및 자동 채우기">🚀 기안 연동</button>
+          <button class="dock-btn coral" id="btnSendEduPumui" title="복사 후 K-에듀파인 학교회계 품의 화면 열기">💰 품의 연동</button>
+        </div>
+      </div>
+
+      <!-- 숨은 호환 버튼 ID(기존 상단 복사 단축키/핸들러용) -->
+      <button id="btnTopCopyBody" class="hidden" aria-hidden="true"></button>
+
+      <!-- A4 용지 영역 -->
+      <div class="desk-canvas">
+        <article class="stationery-sheet">
+          <div class="sheet-top-accent"></div>
+
+          <div class="a4-title-bar">
+            <span class="a4-title-label">제 목</span>
+            <div id="paperTitle" class="a4-title-editable" contenteditable="true" spellcheck="false" data-placeholder="문서 제목을 입력하거나 좌측에서 초안을 생성하세요"></div>
+          </div>
+
+          <div id="paperBodyWrap" class="a4-body-editable" contenteditable="true" spellcheck="false"></div>
+          <div id="paperRichWrap" class="a4-rich-view hidden"></div>
+
+          <div class="a4-footer-line" id="paperFooterLine"></div>
+        </article>
+      </div>
+
+      <!-- 하단 미니멀 규정 체크 바 -->
+      <footer class="desk-footer">
+        <span class="rule-pill">관련: (날짜)호.</span>
+        <span class="rule-pill">1·2항 빈줄 없음</span>
+        <span class="rule-pill">가. 2타 · 1) 4타</span>
+        <span class="rule-pill">끝. 앞 2칸</span>
+      </footer>
+    </section>
+
+    <div id="dmToast" class="dm-toast hidden"></div>
+  </div>
+
+  <!-- 모달 1: 행정업무운영편람 띄어쓰기·서식 규정 -->
+  <div class="dm-modal-backdrop hidden" id="rulesModal">
+    <div class="dm-modal dm-modal-lg">
+      <div class="dm-modal-head">
+        <h3>📐 학교 공문 띄어쓰기 · 항목 작성 규정</h3>
+        <button class="dm-modal-close" data-close="rulesModal">✕</button>
+      </div>
+      <div class="dm-modal-body">
+        <div class="dm-rule-grid">
+          <div class="dm-rule-box">
+            <strong>1. 관련 공문 표기</strong>
+            <p><code>1. 관련: ○○고등학교-1234(2026. 4. 1.)호.</code><br />• 날짜 뒤 마침표(.)와 <code>호.</code> 필수, 1번과 2번 사이 빈 줄 없음</p>
+          </div>
+          <div class="dm-rule-box">
+            <strong>2. 항목 계층 및 들여쓰기</strong>
+            <p><code>1.</code> (0칸) → <code>  가.</code> (2타) → <code>    1)</code> (4타) → <code>      가)</code> (6타)<br />• 기호 뒤에는 반드시 1칸 띄어쓰기</p>
+          </div>
+          <div class="dm-rule-box">
+            <strong>3. 날짜 · 시간 표기</strong>
+            <p><code>2026. 12. 18.(금) 15:30 ~ 17:30</code><br />• 연·월·일 마침표 뒤 1칸 띄고, 요일 괄호는 붙여 씀</p>
+          </div>
+          <div class="dm-rule-box">
+            <strong>4. 붙임 및 "끝." 표기</strong>
+            <p>• 붙임 없음: 본문 마지막 글자에서 <strong>2칸</strong> 띄고 <code>끝.</code><br />• 붙임 1개: <code>붙임  계획서 1부.  끝.</code><br />• 붙임 2개↑: <code>붙임  1. ... 1부.</code> / 다음 줄 6칸 띄고 <code>2. ... 1부.  끝.</code></p>
+          </div>
+        </div>
+        <p class="dm-help-box" style="margin-top:12px;margin-bottom:0;">
+          💡 우측 상단의 <strong>[📐 규정 정돈]</strong>을 누르면 현재 본문의 들여쓰기·빈 줄·관련 호.·끝. 표기를 한 번에 정돈해 드립니다.
+        </p>
+      </div>
+      <div class="dm-modal-foot">
+        <button class="dm-btn dm-btn-primary" data-close="rulesModal">확인</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 모달 2: 학교·부서·기안자 프로필 -->
+  <div class="dm-modal-backdrop hidden" id="profileModal">
+    <div class="dm-modal">
+      <div class="dm-modal-head">
+        <h3>🏫 우리 학교 · 기안자 프로필</h3>
+        <button class="dm-modal-close" data-close="profileModal">✕</button>
+      </div>
+      <div class="dm-modal-body">
+        <div class="dm-grid-2">
+          <label class="dm-field"><span>학교명</span><input type="text" id="profSchoolName" class="dm-input" placeholder="예: 사직여자고등학교" /></label>
+          <label class="dm-field"><span>부서명</span><input type="text" id="profDepartment" class="dm-input" placeholder="예: 교무기획부" /></label>
+          <label class="dm-field"><span>직급</span><input type="text" id="profRole" class="dm-input" placeholder="예: 교사" /></label>
+          <label class="dm-field"><span>성명</span><input type="text" id="profName" class="dm-input" placeholder="예: 홍길동" /></label>
+          <label class="dm-field"><span>전화번호</span><input type="text" id="profPhone" class="dm-input" placeholder="예: 051-000-0000" /></label>
+          <label class="dm-field"><span>이메일</span><input type="text" id="profEmail" class="dm-input" placeholder="예: teacher@korea.kr" /></label>
+        </div>
+        <label class="dm-field"><span>학교 주소 (대외 공문 하단용)</span><input type="text" id="profAddress" class="dm-input" placeholder="예: 우 47840 부산광역시 동래구 ..." /></label>
+      </div>
+      <div class="dm-modal-foot">
+        <button class="dm-btn dm-btn-outline" data-close="profileModal">취소</button>
+        <button class="dm-btn dm-btn-primary" id="btnSaveProfile">프로필 저장</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 모달 3: 내 템플릿 & 최근 문서 보관함 -->
+  <div class="dm-modal-backdrop hidden" id="libraryModal">
+    <div class="dm-modal dm-modal-lg">
+      <div class="dm-modal-head">
+        <h3>📚 내 템플릿 · 최근 작성 보관함</h3>
+        <button class="dm-modal-close" data-close="libraryModal">✕</button>
+      </div>
+      <div class="dm-modal-body">
+        <h4 class="dm-subhead">⭐ 저장한 내 템플릿</h4>
+        <div id="savedTemplatesList" class="dm-list"></div>
+        <h4 class="dm-subhead" style="margin-top:16px;">🕒 최근 복사/저장한 문서</h4>
+        <div id="recentDocsList" class="dm-list"></div>
+      </div>
+      <div class="dm-modal-foot">
+        <button class="dm-btn dm-btn-outline" data-close="libraryModal">닫기</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 모달 4: AI(Gemini API) 설정 -->
+  <div class="dm-modal-backdrop hidden" id="aiModal">
+    <div class="dm-modal">
+      <div class="dm-modal-head">
+        <h3>✨ AI 공문 도우미 설정 (선택 사항)</h3>
+        <button class="dm-modal-close" data-close="aiModal">✕</button>
+      </div>
+      <div class="dm-modal-body">
+        <p class="dm-help-box">
+          <strong>API 키 없이도</strong> 오프라인 서식 자동 변환(<code>1. 가. 1)</code>), 규정 정돈, 대화 빠른 수정, 지출품의 계산, DOCX 저장이 모두 동작합니다.<br />
+          무료 <strong>Gemini API 키</strong>를 연결하면 자유로운 메모·대화 요청을 AI가 자연스럽게 다듬어 드립니다.
+        </p>
+        <label class="dm-field">
+          <span>Gemini API Key</span>
+          <div style="display:flex;gap:6px;">
+            <input type="password" id="aiApiKeyInput" class="dm-input" placeholder="AIza..." autocomplete="off" style="flex:1;" />
+            <button type="button" class="dm-btn dm-btn-outline" id="btnFetchModels" style="white-space:nowrap;">🔄 최신 모델 조회</button>
+          </div>
+        </label>
+        <label class="dm-field">
+          <span>사용 모델 <small id="aiModelStatus" style="font-weight:600;color:#0f766e;"></small></span>
+          <select id="aiModelSelect" class="dm-input">
+            <option value="auto">✨ 자동 최신 모델 (항상 최신 Gemini 자동 선택 · 권장)</option>
+            <option value="gemini-2.5-flash">gemini-2.5-flash</option>
+            <option value="gemini-2.5-pro">gemini-2.5-pro</option>
+            <option value="gemini-2.0-flash">gemini-2.0-flash</option>
+          </select>
+        </label>
+      </div>
+      <div class="dm-modal-foot">
+        <button class="dm-btn dm-btn-outline" data-close="aiModal">닫기</button>
+        <button class="dm-btn dm-btn-primary" id="btnSaveAiSettings">설정 저장</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="./doc-maker.js"></script>
+</body>
+</html>

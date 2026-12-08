@@ -578,8 +578,17 @@ function inPageMenuFinder(args) {
   if (mode === 'score' || mode === 'click') {
     const best = findBest();
     if (!best) {
-      const hasPwd = Boolean(document.querySelector('input[type="password"]'));
-      const loginLike = hasPwd || /login|auth|cert|evpn/i.test(location.href);
+      // 실제 화면에 보이는 비밀번호 입력창만 로그인 화면으로 판정 (숨은 모달의 input[type=password] 오탐 차단!)
+      const pwdInputs = document.querySelectorAll('input[type="password"]');
+      let hasVisiblePwd = false;
+      for (let pi = 0; pi < pwdInputs.length; pi++) {
+        if (isVisible(pwdInputs[pi])) {
+          hasVisiblePwd = true;
+          break;
+        }
+      }
+      const isMainWorkspaceUrl = /\/main\.(jsp|do)/i.test(location.pathname || '');
+      const loginLike = hasVisiblePwd || (!isMainWorkspaceUrl && /login|cert|evpn/i.test(location.href));
       return { score: 0, loginLike };
     }
     // score 단계에서는 스크롤하지 않아 위치가 흔들리는 버그를 원천 방지 (click 단계에서만 스크롤 후 클릭)
@@ -1764,12 +1773,113 @@ async function isServiceUiReady(webContents, serviceKey) {
   return { ready: true };
 }
 
+/**
+ * K-에듀파인 기안/품의 화면의 제목·개요·본문 입력칸 자동 채우기 시도 (넥사크로 input/textarea 및 HTML 편집기 지원)
+ */
+async function fillEdufineFieldsInView(webContents, { target = 'draft', title = '', bodyText = '' } = {}) {
+  if (!webContents || webContents.isDestroyed()) return { filledTitle: false, filledBody: false };
+  const frames = getFramesSafely(webContents);
+  if (frames.length === 0) return { filledTitle: false, filledBody: false };
+
+  const script = `((cfg) => {
+    const isVis = (el) => {
+      if (!el || !el.getBoundingClientRect) return false;
+      const r = el.getBoundingClientRect();
+      if (r.width < 40 || r.height < 14) return false;
+      const st = window.getComputedStyle(el);
+      return st.display !== 'none' && st.visibility !== 'hidden' && st.opacity !== '0';
+    };
+    const setInputVal = (el, val) => {
+      if (!el || !val) return false;
+      try {
+        el.focus();
+        const proto = el.tagName === 'TEXTAREA' ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
+        const setter = Object.getOwnPropertyDescriptor(proto, 'value') && Object.getOwnPropertyDescriptor(proto, 'value').set;
+        if (setter) setter.call(el, val);
+        else el.value = val;
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+        return true;
+      } catch (e) {
+        return false;
+      }
+    };
+
+    let filledTitle = false;
+    let filledBody = false;
+
+    const inputs = document.querySelectorAll('input[type="text"], input:not([type]), textarea');
+    const titleHints = cfg.target === 'pumui'
+      ? /품의명|품의제목|건명|제목|title|sj|sbj|nm/i
+      : /문서제목|기안제목|제목|title|sj|sbj/i;
+    const bodyHints = cfg.target === 'pumui'
+      ? /품의개요|개요|사유|비고|내용|rmk|cn|cont|desc|memo/i
+      : /본문|내용|cn|cont|body|editor/i;
+    const skipHints = /검색|search|find|cboJobList|combo|date|dt|cal|filter|page/i;
+
+    const titleCandidates = [];
+    const bodyCandidates = [];
+
+    for (let i = 0; i < Math.min(inputs.length, 250); i++) {
+      const el = inputs[i];
+      if (el.disabled || el.readOnly || !isVis(el)) continue;
+      const r = el.getBoundingClientRect();
+      if (r.top < 70 || r.left < 180) continue;
+      const hint = String(
+        (el.id || '') + ' ' + (el.name || '') + ' ' + (el.placeholder || '') + ' '
+        + (el.title || '') + ' ' + (el.getAttribute('aria-label') || '') + ' '
+        + (el.parentElement ? (el.parentElement.id || '') : ''),
+      );
+      if (skipHints.test(hint)) continue;
+
+      if (el.tagName === 'TEXTAREA') {
+        bodyCandidates.push({ el, score: (bodyHints.test(hint) ? 100 : 20) + r.height });
+      } else if (titleHints.test(hint) && r.width >= 160) {
+        titleCandidates.push({ el, score: 100 + r.width });
+      } else if (bodyHints.test(hint) && r.width >= 200) {
+        bodyCandidates.push({ el, score: 60 + r.width });
+      }
+    }
+
+    if (cfg.title && titleCandidates.length > 0) {
+      titleCandidates.sort((a, b) => b.score - a.score);
+      filledTitle = setInputVal(titleCandidates[0].el, cfg.title);
+    }
+
+    if (cfg.bodyText) {
+      if (bodyCandidates.length > 0) {
+        bodyCandidates.sort((a, b) => b.score - a.score);
+        filledBody = setInputVal(bodyCandidates[0].el, cfg.bodyText);
+      } else {
+        const editable = document.querySelector('[contenteditable="true"]');
+        if (editable && isVis(editable)) {
+          try {
+            editable.focus();
+            editable.innerText = cfg.bodyText;
+            editable.dispatchEvent(new Event('input', { bubbles: true }));
+            filledBody = true;
+          } catch (e) { /* ignore */ }
+        }
+      }
+    }
+
+    return { filledTitle, filledBody };
+  })(${JSON.stringify({ target, title, bodyText })})`;
+
+  const results = await Promise.all(frames.map((f) => execInFrameWithTimeout(f, script, 1000)));
+  return {
+    filledTitle: results.some((r) => r && r.filledTitle),
+    filledBody: results.some((r) => r && r.filledBody),
+  };
+}
+
 module.exports = {
   runKeepAliveCheck,
   scanMenusInView,
   navigateToMenuInView,
   launchServiceInPortalView,
   isServiceUiReady,
+  fillEdufineFieldsInView,
   showNavCurtain,
   hideNavCurtain,
 };

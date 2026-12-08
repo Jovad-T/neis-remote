@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const { DEFAULT_CONFIG } = require('../data/defaults');
+const { DEFAULT_DOC_MAKER_STATE } = require('../data/docMakerDefaults');
 
 function deepClone(obj) {
   return JSON.parse(JSON.stringify(obj));
@@ -169,9 +170,22 @@ function mergeConfig(defaults, saved) {
   for (const key of Object.keys(saved)) {
     if (key === 'keepAlive' || key === 'windowBounds' || key === 'learnedUrls' || key === 'discoveredMenus') {
       result[key] = Object.assign({}, result[key], saved[key]);
+    } else if (key === 'docMaker') {
+      const base = deepClone(DEFAULT_DOC_MAKER_STATE);
+      const inc = saved.docMaker && typeof saved.docMaker === 'object' ? saved.docMaker : {};
+      result.docMaker = {
+        ...base,
+        ...inc,
+        profile: Object.assign({}, base.profile, inc.profile || {}),
+        savedTemplates: Array.isArray(inc.savedTemplates) ? inc.savedTemplates : [],
+        recentDocs: Array.isArray(inc.recentDocs) ? inc.recentDocs : [],
+      };
     } else if (saved[key] !== undefined) {
       result[key] = saved[key];
     }
+  }
+  if (!result.docMaker) {
+    result.docMaker = deepClone(DEFAULT_DOC_MAKER_STATE);
   }
   return result;
 }
@@ -268,6 +282,27 @@ class ConfigStore {
     this.config = mergeConfig(DEFAULT_CONFIG, incoming);
     this.save();
     return this.config;
+  }
+
+  getDocMakerState() {
+    if (!this.config.docMaker) {
+      this.config.docMaker = deepClone(DEFAULT_DOC_MAKER_STATE);
+    }
+    return this.config.docMaker;
+  }
+
+  updateDocMakerState(patch) {
+    const cur = this.getDocMakerState();
+    const next = {
+      ...cur,
+      ...(patch || {}),
+      profile: Object.assign({}, cur.profile || DEFAULT_DOC_MAKER_STATE.profile, (patch && patch.profile) || {}),
+    };
+    if (patch && Array.isArray(patch.savedTemplates)) next.savedTemplates = patch.savedTemplates;
+    if (patch && Array.isArray(patch.recentDocs)) next.recentDocs = patch.recentDocs.slice(0, 20);
+    this.config.docMaker = next;
+    this.save();
+    return this.config.docMaker;
   }
 
   resetDefaults() {
