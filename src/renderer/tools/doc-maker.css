@@ -725,6 +725,25 @@ html, body {
 .dock-btn.coral { background: var(--coral); color: #ffffff; border-color: var(--coral); }
 .dock-btn.coral:hover { background: var(--coral-hover); }
 
+.dock-select {
+  border: 1px solid #99f6e4;
+  background: #f0fdfa;
+  color: #115e59;
+  border-radius: 8px;
+  padding: 4px 6px;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+  max-width: 175px;
+  outline: none;
+  transition: border-color 0.13s, background 0.13s;
+}
+.dock-select:hover, .dock-select:focus {
+  border-color: var(--teal);
+  background: #ffffff;
+}
+
 /* A4 스테이셔너리 용지 — 한 화면에 깔끔히 들어가도록 높이/스크롤 최적화 */
 .desk-canvas {
   flex: 1;

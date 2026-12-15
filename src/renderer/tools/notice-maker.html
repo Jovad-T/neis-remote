@@ -1,0 +1,423 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:;" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>가정통신문 스튜디오 — 마이 나이스리모컨</title>
+  <link rel="stylesheet" href="./notice-maker.css" />
+</head>
+<body>
+  <div class="studio-shell">
+    <!-- Zone 1: 좌측 수직 스튜디오 레일 -->
+    <aside class="studio-rail" aria-label="가정통신문 유형 및 도구">
+      <div class="rail-brand" title="마이 나이스리모컨 · 가정통신문 스튜디오">
+        <img src="../../assets/icon.png" alt="마이 나이스리모컨" class="rail-logo" width="36" height="36" />
+      </div>
+
+      <nav class="rail-nav" id="noticeTypeTabs" aria-label="가정통신문 유형">
+        <!-- JS 동적 렌더링 -->
+      </nav>
+
+      <div class="rail-spacer"></div>
+
+      <div class="rail-utils">
+        <button class="rail-util-btn" id="btnOpenSchoolTemplate" title="우리 학교 고유 가정통신문 양식(.hwpx/.docx/.hwp · 배너 · 교표) 사전 첨부">
+          <span>📎</span>
+          <small>학교양식</small>
+          <i class="rail-dot" id="schoolTplDot"></i>
+        </button>
+        <button class="rail-util-btn" id="btnOpenGreetings" title="월별·계절별 학부모 인사말 라이브러리">
+          <span>🌸</span>
+          <small>인사말</small>
+        </button>
+        <button class="rail-util-btn" id="btnOpenProfile" title="우리 학교·발신명의·연락처 프로필">
+          <span>🏫</span>
+          <small>프로필</small>
+        </button>
+        <button class="rail-util-btn" id="btnOpenLibrary" title="저장한 내 템플릿 및 최근 가정통신문">
+          <span>📚</span>
+          <small>보관함</small>
+          <em class="rail-badge" id="savedCountBadge">0</em>
+        </button>
+        <button class="rail-util-btn" id="btnOpenAiSettings" title="Gemini AI 연결 설정 (공문 메이커와 자동 공유)">
+          <span>✨</span>
+          <small>AI</small>
+          <i class="rail-dot" id="aiStatusDot"></i>
+        </button>
+      </div>
+    </aside>
+
+    <!-- Zone 2: 중앙 작성 · 대화 수정 스튜디오 패널 -->
+    <section class="studio-drawer">
+      <header class="drawer-head">
+        <div class="drawer-head-info">
+          <div class="drawer-title-row">
+            <h1 id="activeModeBadge">일반 안내 · 학사 스튜디오</h1>
+            <span class="drawer-school-tag" id="drawerSchoolTag">○○고등학교</span>
+          </div>
+          <p class="drawer-desc" id="activeModeDesc">방학·학사일정·학부모상담·생활안전 안내 가정통신문</p>
+        </div>
+
+        <div class="drawer-switcher" role="tablist">
+          <button class="sw-btn active" id="btnPanelCompose" role="tab" aria-selected="true">✍ 작성 · 구성</button>
+          <button class="sw-btn" id="btnPanelChat" role="tab" aria-selected="false">💬 대화 수정 <span class="sw-pill" id="chatStatusPill">준비</span></button>
+        </div>
+      </header>
+
+      <!-- 패널 A: 작성 · 구성 -->
+      <div class="drawer-body" id="panelCompose">
+        <div class="preset-band">
+          <div class="band-head">
+            <span class="band-label">⚡ 학교 실전 프리셋</span>
+            <div class="band-actions">
+              <button class="ghost-mini" id="btnPickGreeting">🌸 인사말</button>
+              <button class="ghost-mini" id="btnFillExample">🪄 예시</button>
+              <button class="ghost-mini amber" id="btnSaveAsTemplate">⭐ 저장</button>
+              <button class="ghost-mini danger" id="btnClearForm">🗑 비우기</button>
+            </div>
+          </div>
+          <div class="nm-preset-chips" id="presetChips"></div>
+        </div>
+
+        <div class="compose-card">
+          <div class="compose-scroll" id="formContainer"></div>
+          <button class="studio-cta" id="btnGenerateDraft">
+            ⚡ 가정통신문 서식(□ · ○)으로 초안 완성
+          </button>
+        </div>
+
+        <div class="quick-chat-teaser">
+          <span>💡 <strong>[💬 대화 수정]</strong>에서 "더 따뜻하게 다듬어줘", "참가신청서 추가해줘", "다국어 요약"을 바로 적용해 보세요.</span>
+          <button class="teaser-btn" id="btnJumpToChat">대화 수정 →</button>
+        </div>
+      </div>
+
+      <!-- 패널 B: 대화 수정 스튜디오 -->
+      <div class="drawer-body hidden" id="panelChat">
+        <div class="chat-stage">
+          <div class="chat-api-banner" id="chatApiBanner">
+            <span id="chatApiBannerText">⚡ 기본 빠른 수정은 키 없이 즉시 동작 · 자유 대화 AI·다국어 요약은 Gemini API 연결</span>
+            <button type="button" class="ghost-mini" id="btnChatOpenAi">🔑 API 키</button>
+          </div>
+
+          <div class="nm-chat-log" id="chatLog">
+            <div class="nm-bubble bot">
+              안녕하세요! 오른쪽 가정통신문 A4 용지를 보면서 <strong>"더 따뜻하고 친근하게 다듬어줘"</strong>, <strong>"참가신청서 절취선 추가해줘"</strong>, <strong>"마감일을 12월 20일로 바꿔줘"</strong>, <strong>"다국어 요약 추가해줘"</strong>처럼 편하게 말씀해 주세요.
+            </div>
+          </div>
+
+          <div class="chat-composer">
+            <div class="nm-chat-quick" id="chatQuickChips">
+              <button class="nm-qchip" data-cmd="학부모님께 더 따뜻하고 친근한 어조로 다듬어줘">🌸 따뜻하게 다듬기</button>
+              <button class="nm-qchip" data-cmd="참가신청서 회신서 절취선 추가해줘">✂ 신청서 추가</button>
+              <button class="nm-qchip" data-cmd="다문화 가정용 영어·중국어·베트남어 핵심 요약 추가해줘">🌐 다국어 요약</button>
+              <button class="nm-qchip" data-cmd="모바일에서 읽기 편하게 핵심만 간결하게 줄여줘">📱 간결하게 요약</button>
+            </div>
+            <div class="nm-chat-input-row">
+              <input type="text" id="chatInput" class="nm-input" placeholder="수정할 내용을 입력하세요 (Enter로 전송)" />
+              <button class="nm-send-btn" id="btnChatSend">보내기</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Zone 3: 우측 A4 가정통신문 편집 작업대 -->
+    <section class="studio-desk">
+      <!-- 상단 플로팅 액션 독 -->
+      <div class="desk-dock">
+        <div class="dock-left">
+          <span class="live-indicator"><i></i>직접 편집</span>
+          <div class="style-pills" id="paperStyleSwitcher" title="가정통신문 용지 디자인 선택">
+            <button class="sp-btn active" data-style="classic">클래식</button>
+            <button class="sp-btn" data-style="modern">모던</button>
+            <button class="sp-btn" data-style="warm">감성</button>
+            <button class="sp-btn" data-style="school" id="btnStyleSchool">🏫 학교양식</button>
+          </div>
+        </div>
+
+        <div class="dock-right">
+          <button class="dock-btn teal hidden" id="btnOpenAttachedTpl" title="첨부한 학교 원본 양식(.hwp/.hwpx/.docx) 열기 + 본문 자동 복사">📂 양식열기</button>
+          <button class="dock-btn teal hidden" id="btnFillAttachedTpl" title="첨부한 .hwpx/.docx 학교 양식의 {{제목}}/{{본문}} 태그를 자동 채워 저장">✨ 양식채우기</button>
+          <button class="dock-btn strong" id="btnCopyMobile" title="학교알리미·e알리미·하이클래스·카톡용 깔끔한 텍스트 복사">📱 알림장 복사</button>
+          <button class="dock-btn" id="btnCopyHwp" title="표·테두리·절취선 유지 한글(HWP) 서식 복사">📑 한글 복사</button>
+          <button class="dock-btn" id="btnExportDocx" title="Word / 한컴오피스 한글 호환 .docx 저장">💾 .docx</button>
+          <button class="dock-btn" id="btnExportPdf" title="A4 인쇄용 PDF 파일로 저장">📄 PDF</button>
+          <button class="dock-btn" id="btnPrint" title="바로 인쇄">🖨</button>
+          <span class="dock-sep"></span>
+          <button class="dock-btn coral" id="btnOpenEdufine" title="가정통신문 발송 내부기안 자동 작성 후 K-에듀파인 기안창 연동">🚀 발송기안</button>
+        </div>
+      </div>
+
+      <!-- A4 가정통신문 용지 영역 -->
+      <div class="desk-canvas">
+        <article class="notice-sheet style-classic" id="noticeSheet">
+          <!-- 학교 고유 상단 배너 이미지 (첨부 시 표시) -->
+          <div class="notice-custom-banner hidden" id="sheetCustomBannerWrap">
+            <img id="sheetCustomBannerImg" alt="학교 고유 상단 배너" />
+          </div>
+
+          <div class="notice-banner" id="sheetBanner">
+            <div class="notice-motto hidden" id="sheetMotto"></div>
+            <div class="notice-banner-row">
+              <div class="notice-banner-left">
+                <img id="sheetLogoImg" class="notice-logo-img hidden" alt="학교 교표" />
+                <div class="notice-banner-sub" id="sheetSchoolBanner">○○고등학교</div>
+              </div>
+              <div class="notice-banner-main">가 &nbsp;정 &nbsp;통 &nbsp;신 &nbsp;문</div>
+              <div class="notice-banner-no" id="sheetNoticeNo">제 2026-142호</div>
+            </div>
+          </div>
+
+          <div class="notice-meta-bar" id="sheetMetaBar">
+            <div class="meta-cell"><span>수 신</span><strong id="sheetTarget">전교생 학부모님</strong></div>
+            <div class="meta-cell"><span>담 당</span><strong id="sheetDeptContact">교무기획부</strong></div>
+            <div class="meta-cell"><span>발행일</span><strong id="sheetIssueDateTop">2026. 12. 15.</strong></div>
+          </div>
+
+          <div class="notice-title-box">
+            <div id="paperTitle" class="paper-editable paper-title" contenteditable="true" spellcheck="false" data-placeholder="가정통신문 제목을 입력하거나 좌측 프리셋을 선택하세요"></div>
+          </div>
+
+          <div class="notice-paper-scroll" id="paperScrollArea">
+            <div id="paperGreeting" class="paper-editable paper-greeting" contenteditable="true" spellcheck="false" data-placeholder="계절 인사말을 입력하거나 좌측 [🌸 인사말]에서 선택하세요"></div>
+            <div id="paperIntro" class="paper-editable paper-intro" contenteditable="true" spellcheck="false" data-placeholder="안내 취지를 간단히 적어주세요"></div>
+
+            <div id="paperBody" class="paper-editable paper-body" contenteditable="true" spellcheck="false" data-placeholder="□ 일시 / □ 장소 / □ 안내 사항을 입력하세요"></div>
+
+            <!-- 유형별 자동 구조 표 (설문 / 개인정보 고지 / 수익자부담 납부내역) -->
+            <div id="paperDynamicTableWrap" class="paper-table-wrap hidden"></div>
+
+            <div id="paperClosing" class="paper-editable paper-closing" contenteditable="true" spellcheck="false" data-placeholder="맺음말을 입력하세요"></div>
+
+            <div class="paper-sign-block">
+              <div class="paper-sign-date" id="sheetIssueDateBottom">2026년 12월 15일</div>
+              <div class="paper-sign-sender">
+                <span id="sheetSenderTitle">○○고등학교장</span>
+                <em class="stamp-hint" id="sheetStampHint">직인 생략</em>
+              </div>
+            </div>
+
+            <!-- 절취선 + 회신서 영역 -->
+            <div id="paperSlipSection" class="paper-slip-section hidden"></div>
+
+            <!-- 학교 고유 하단 푸터 (주소·연락처·홈페이지) -->
+            <div id="sheetSchoolFooter" class="paper-school-footer hidden"></div>
+          </div>
+        </article>
+      </div>
+
+      <footer class="desk-footer">
+        <span class="rule-pill">✂ 절취선·회신서 자동 조립</span>
+        <span class="rule-pill">📱 e알리미·학교알리미 원클릭 복사</span>
+        <span class="rule-pill">💾 .docx · A4 PDF · 한글 복사</span>
+        <span class="rule-pill">🚀 K-에듀파인 발송기안 연동</span>
+      </footer>
+    </section>
+
+    <div id="nmToast" class="nm-toast hidden"></div>
+  </div>
+
+  <!-- 모달 1: 월별·계절별 학부모 인사말 라이브러리 -->
+  <div class="nm-modal-backdrop hidden" id="greetingsModal">
+    <div class="nm-modal nm-modal-lg">
+      <div class="nm-modal-head">
+        <h3>🌸 월별 · 계절별 학부모 인사말 라이브러리</h3>
+        <button class="nm-modal-close" data-close="greetingsModal">✕</button>
+      </div>
+      <div class="nm-modal-body">
+        <p class="nm-help-box">
+          원하는 월의 인사말을 클릭하면 현재 가정통신문의 인사말 영역에 바로 적용됩니다. (현재 월 추천 인사말이 상단에 강조됩니다)
+        </p>
+        <div id="greetingsList" class="nm-greeting-grid"></div>
+      </div>
+      <div class="nm-modal-foot">
+        <button class="nm-btn nm-btn-outline" data-close="greetingsModal">닫기</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 모달 2: 우리 학교 · 발신명의 프로필 -->
+  <div class="nm-modal-backdrop hidden" id="profileModal">
+    <div class="nm-modal">
+      <div class="nm-modal-head">
+        <h3>🏫 우리 학교 · 발신명의 프로필</h3>
+        <button class="nm-modal-close" data-close="profileModal">✕</button>
+      </div>
+      <div class="nm-modal-body">
+        <p class="nm-help-box">
+          학교 정보는 <strong>공문/품의 메이커</strong>와 자동으로 공유됩니다.
+        </p>
+        <div class="nm-grid-2">
+          <label class="nm-field"><span>학교명</span><input type="text" id="profSchoolName" class="nm-input" placeholder="예: 사직여자고등학교" /></label>
+          <label class="nm-field"><span>발신명의 접미사</span><input type="text" id="profSenderSuffix" class="nm-input" placeholder="예: 장 (→ ○○고등학교장)" /></label>
+          <label class="nm-field"><span>담당 부서</span><input type="text" id="profDepartment" class="nm-input" placeholder="예: 교무기획부" /></label>
+          <label class="nm-field"><span>담당자 성명</span><input type="text" id="profName" class="nm-input" placeholder="예: 홍길동" /></label>
+          <label class="nm-field"><span>문의 전화</span><input type="text" id="profPhone" class="nm-input" placeholder="예: 051-000-0000" /></label>
+          <label class="nm-field"><span>이메일</span><input type="text" id="profEmail" class="nm-input" placeholder="예: teacher@korea.kr" /></label>
+        </div>
+        <label class="nm-field"><span>학교 주소</span><input type="text" id="profAddress" class="nm-input" placeholder="예: 부산광역시 동래구 ..." /></label>
+        <label class="nm-check-row">
+          <input type="checkbox" id="profShowStampHint" />
+          <span>발신명의 옆에 <strong>[직인 생략]</strong> 표기 표시</span>
+        </label>
+      </div>
+      <div class="nm-modal-foot">
+        <button class="nm-btn nm-btn-outline" data-close="profileModal">취소</button>
+        <button class="nm-btn nm-btn-primary" id="btnSaveProfile">프로필 저장</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 모달 3: 내 템플릿 · 최근 가정통신문 보관함 -->
+  <div class="nm-modal-backdrop hidden" id="libraryModal">
+    <div class="nm-modal nm-modal-lg">
+      <div class="nm-modal-head">
+        <h3>📚 내 가정통신문 템플릿 · 최근 보관함</h3>
+        <button class="nm-modal-close" data-close="libraryModal">✕</button>
+      </div>
+      <div class="nm-modal-body">
+        <h4 class="nm-subhead">⭐ 저장한 내 템플릿</h4>
+        <div id="savedTemplatesList" class="nm-list"></div>
+        <h4 class="nm-subhead" style="margin-top:16px;">🕒 최근 복사/저장한 가정통신문</h4>
+        <div id="recentNoticesList" class="nm-list"></div>
+      </div>
+      <div class="nm-modal-foot">
+        <button class="nm-btn nm-btn-outline" data-close="libraryModal">닫기</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 모달 4: Gemini AI 설정 (공문 메이커와 자동 공유) -->
+  <div class="nm-modal-backdrop hidden" id="aiModal">
+    <div class="nm-modal">
+      <div class="nm-modal-head">
+        <h3>✨ AI 가정통신문 도우미 설정 (선택 사항)</h3>
+        <button class="nm-modal-close" data-close="aiModal">✕</button>
+      </div>
+      <div class="nm-modal-body">
+        <p class="nm-help-box">
+          <strong>API 키 없이도</strong> 프리셋·월별 인사말·절취선 회신서·오프라인 빠른 변환·알림장 복사·DOCX/PDF 저장·에듀파인 발송기안 연동이 모두 동작합니다.<br />
+          공문/품의 메이커에 등록한 <strong>Gemini API 키</strong>가 있으면 자동으로 공유됩니다.
+        </p>
+        <label class="nm-field">
+          <span>Gemini API Key</span>
+          <div style="display:flex;gap:6px;">
+            <input type="password" id="aiApiKeyInput" class="nm-input" placeholder="AIza..." autocomplete="off" style="flex:1;" />
+            <button type="button" class="nm-btn nm-btn-outline" id="btnFetchModels" style="white-space:nowrap;">🔄 최신 모델 조회</button>
+          </div>
+        </label>
+        <label class="nm-field">
+          <span>사용 모델 <small id="aiModelStatus" style="font-weight:600;color:#b45309;"></small></span>
+          <select id="aiModelSelect" class="nm-input">
+            <option value="auto">✨ 자동 최신 모델 (항상 최신 Gemini 자동 선택 · 권장)</option>
+            <option value="gemini-2.5-flash">gemini-2.5-flash</option>
+            <option value="gemini-2.5-pro">gemini-2.5-pro</option>
+            <option value="gemini-2.0-flash">gemini-2.0-flash</option>
+          </select>
+        </label>
+      </div>
+      <div class="nm-modal-foot">
+        <button class="nm-btn nm-btn-outline" data-close="aiModal">닫기</button>
+        <button class="nm-btn nm-btn-primary" id="btnSaveAiSettings">설정 저장</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 모달 5: 우리 학교 고유 양식 사전 첨부 설정 -->
+  <div class="nm-modal-backdrop hidden" id="schoolTemplateModal">
+    <div class="nm-modal nm-modal-lg">
+      <div class="nm-modal-head">
+        <h3>📎 우리 학교 고유 가정통신문 양식 첨부</h3>
+        <button class="nm-modal-close" data-close="schoolTemplateModal">✕</button>
+      </div>
+      <div class="nm-modal-body">
+        <p class="nm-help-box">
+          학교에서 원래 쓰시는 <strong>가정통신문 양식 파일(.hwpx · .docx · .hwp)</strong>이나 <strong>상단 배너 이미지 · 교표(로고)</strong>를 한 번만 첨부해 두면 매번 학교 고유 서식으로 바로 작업하고 인쇄·PDF·DOCX·원본 연동까지 사용할 수 있습니다.
+        </p>
+
+        <!-- 1. 원본 양식 파일 첨부 -->
+        <div class="nm-tpl-section">
+          <div class="nm-tpl-sec-head">
+            <strong>1. 학교 원본 양식 파일 첨부 (.hwpx / .docx / .hwp)</strong>
+            <div style="display:flex;gap:5px;">
+              <button type="button" class="nm-btn nm-btn-primary" id="btnPickTplFile">📂 양식 파일 첨부</button>
+              <button type="button" class="nm-btn nm-btn-outline hidden" id="btnClearTplFile">삭제</button>
+            </div>
+          </div>
+          <div id="tplFileStatusBox" class="nm-tpl-status">아직 첨부된 원본 양식 파일이 없습니다. (.hwpx / .docx 첨부 시 학교명·슬로건·교표/배너 이미지를 자동 분석합니다)</div>
+          <div class="nm-tpl-tag-tip">
+            💡 <strong>자동 채우기 팁:</strong> <code>.hwpx</code> 또는 <code>.docx</code> 원본 양식 안에 <code>{{제목}}</code> <code>{{발행번호}}</code> <code>{{인사말}}</code> <code>{{본문}}</code> <code>{{발행일}}</code> <code>{{회신서}}</code> 태그를 넣어두면 <strong>[✨ 양식채우기]</strong>로 원본 디자인 그대로 내용만 채워 저장됩니다. 태그가 없거나 <code>.hwp</code> 파일이면 <strong>[📂 양식열기]</strong>로 본문 자동 복사 후 원본 파일을 바로 열 수 있습니다.
+          </div>
+        </div>
+
+        <!-- 2. 상단 배너 & 교표 이미지 첨부 -->
+        <div class="nm-tpl-section">
+          <div class="nm-tpl-sec-head">
+            <strong>2. 학교 상단 배너 이미지 · 교표(로고) 첨부</strong>
+          </div>
+          <div class="nm-grid-2">
+            <div class="nm-asset-box">
+              <div class="nm-asset-head">
+                <span>🖼 상단 헤더 배너 이미지</span>
+                <div style="display:flex;gap:4px;">
+                  <button type="button" class="ghost-mini" id="btnPickBannerImg">선택</button>
+                  <button type="button" class="ghost-mini danger hidden" id="btnClearBannerImg">삭제</button>
+                </div>
+              </div>
+              <div class="nm-asset-preview" id="tplBannerPreview">학교 가정통신문 상단 캡처 이미지(PNG/JPG)를 올리면 A4 상단 배너를 그대로 대체합니다.</div>
+            </div>
+
+            <div class="nm-asset-box">
+              <div class="nm-asset-head">
+                <span>🛡️ 학교 교표 (로고) 이미지</span>
+                <div style="display:flex;gap:4px;">
+                  <button type="button" class="ghost-mini" id="btnPickLogoImg">선택</button>
+                  <button type="button" class="ghost-mini danger hidden" id="btnClearLogoImg">삭제</button>
+                </div>
+              </div>
+              <div class="nm-asset-preview" id="tplLogoPreview">학교 교표 이미지를 올리면 헤더 좌측에 표시됩니다.</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 3. 슬로건, 상징색, 하단 푸터 -->
+        <div class="nm-tpl-section">
+          <div class="nm-tpl-sec-head"><strong>3. 학교 슬로건 · 상징색 · 하단 연락처 푸터</strong></div>
+          <div class="nm-grid-2">
+            <label class="nm-field">
+              <span>상단 슬로건 / 교육지표</span>
+              <input type="text" id="tplMottoInput" class="nm-input" placeholder="예: 같이 배우고, 함께 키우는 부산" />
+            </label>
+            <label class="nm-field">
+              <span>학교 상징색 (배너·테두리)</span>
+              <div style="display:flex;gap:6px;align-items:center;">
+                <input type="color" id="tplAccentColorInput" value="#1e3a8a" style="width:42px;height:32px;border:1px solid #d4ccc0;border-radius:7px;cursor:pointer;padding:2px;" />
+                <input type="text" id="tplAccentHexInput" class="nm-input" value="#1e3a8a" style="flex:1;" />
+              </div>
+            </label>
+          </div>
+          <label class="nm-field">
+            <span>하단 학교 푸터 (주소 · 전화 · 팩스 · 홈페이지)</span>
+            <input type="text" id="tplFooterInput" class="nm-input" placeholder="예: 우 47840 부산광역시 동래구 ... | 교무실 051-000-0000 | 행정실 051-000-0001" />
+          </label>
+          <label class="nm-check-row">
+            <input type="checkbox" id="tplAlwaysApplyCheck" />
+            <span><strong>클래식 · 모던 · 감성</strong> 용지 스타일을 쓸 때도 우리 학교 교표·슬로건·푸터를 함께 표시</span>
+          </label>
+        </div>
+      </div>
+      <div class="nm-modal-foot" style="justify-content:space-between;">
+        <button class="nm-btn nm-btn-outline" id="btnResetSchoolTpl" style="color:#dc2626;">전체 초기화</button>
+        <div style="display:flex;gap:8px;">
+          <button class="nm-btn nm-btn-outline" data-close="schoolTemplateModal">닫기</button>
+          <button class="nm-btn nm-btn-primary" id="btnSaveSchoolTpl">학교 양식 저장 · 적용</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="./notice-maker.js"></script>
+</body>
+</html>

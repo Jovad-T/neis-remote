@@ -862,8 +862,12 @@ function bindEvents() {
   });
 
   // 홈 온보딩 카드 이벤트
-  $('homeOfficeSelect').addEventListener('change', (e) => {
-    neisRemote.updateConfig({ officeCode: e.target.value });
+  $('homeOfficeSelect').addEventListener('change', async (e) => {
+    const code = e.target.value;
+    await neisRemote.updateConfig({ officeCode: code });
+    if (code && !(state.config && state.config.useEvpn)) {
+      neisRemote.openService('portal');
+    }
   });
   $('homeEvpnCheck').addEventListener('change', (e) => {
     neisRemote.updateConfig({ useEvpn: e.target.checked });

@@ -12,6 +12,7 @@
   };
   let docTypes = [];
   let presets = {};
+  let edufineForms = [];
 
   let activeType = 'internal';
   let toastTimer = null;
@@ -27,15 +28,15 @@
     },
     pumui: {
       badge: '지출품의 스튜디오',
-      desc: '학교회계 품목·수량·단가 실시간 계산 + 한글 금액 자동 변환',
-      cardTitle: '품의 건명과 산출 품목을 입력해 주세요',
-      cta: '⚡ 지출품의서 미리보기 반영',
+      desc: '학교회계 품목·수량·단가 실시간 계산 + AI 자동 작성 + 한글 금액 변환',
+      cardTitle: 'AI 요청 메모 또는 품의 건명·품목을 입력해 주세요',
+      cta: '✨ AI로 지출품의서 · 품목표 자동 작성',
     },
     plan: {
       badge: '계획 · 결과 스튜디오',
-      desc: '교내 행사·체험학습·동아리 운영 계획서 및 결과보고서',
-      cardTitle: '행사·활동 개요와 세부 일정을 입력해 주세요',
-      cta: '⚡ 계획서 · 결과보고서 미리보기 반영',
+      desc: '교내 행사·체험학습·동아리 운영 계획서·결과보고서 + AI 자동 작성',
+      cardTitle: 'AI 요청 메모 또는 행사 개요·세부 일정을 입력해 주세요',
+      cta: '✨ AI로 계획서 · 세부일정표 자동 작성',
     },
     external: {
       badge: '대외 공문 스튜디오',
@@ -48,8 +49,8 @@
   // 문서 유형별 입력 상태 + 오른쪽 편집 영역 상태
   const forms = {
     internal: { title: '', memo: '', receiver: '내부결재', via: '', renderedBody: '' },
-    pumui: { title: '', budgetCode: '', reason: '', dueDate: '', vatIncluded: true, items: [], note: '' },
-    plan: { subMode: 'plan', title: '', purpose: '', period: '', place: '', target: '', schedule: [], budgetSummary: '', effectOrResult: '', nextSteps: '' },
+    pumui: { aiMemo: '', title: '', budgetCode: '', reason: '', dueDate: '', vatIncluded: true, items: [], note: '' },
+    plan: { aiMemo: '', subMode: 'plan', title: '', purpose: '', period: '', place: '', target: '', schedule: [], budgetSummary: '', effectOrResult: '', nextSteps: '' },
     external: { title: '', memo: '', receiver: '수신처 기관장 귀하', via: '', renderedBody: '' },
   };
 
@@ -136,8 +137,9 @@
       .map((a) => (/[.]$/.test(a) ? a : `${a}.`));
     if (clean.length === 0) return '';
     if (clean.length === 1) return `붙임  ${clean[0]}  끝.`;
+    // '붙임'(전각 2자) + 공백 2칸과 모든 한글 글꼴에서 1. / 2. 세로줄이 정확히 일치하도록 전각 공백 2칸(\u3000\u3000) + 공백 2칸 사용
     return clean.map((item, idx) => {
-      const prefix = idx === 0 ? `붙임  ${idx + 1}. ` : `      ${idx + 1}. `;
+      const prefix = idx === 0 ? `붙임  ${idx + 1}. ` : `\u3000\u3000  ${idx + 1}. `;
       const suffix = idx === clean.length - 1 ? '  끝.' : '';
       return `${prefix}${item}${suffix}`;
     }).join('\n');
@@ -327,7 +329,8 @@
     return (forms[activeType].title || '').trim();
   }
 
-  function buildPlainText() {
+  function buildPlainText(opts = {}) {
+    const includeDueDate = opts.includeDueDate !== false;
     const prof = persisted.profile || {};
     if (activeType === 'internal' || activeType === 'external') {
       return forms[activeType].renderedBody || convertMemoToOfficialFormat(forms[activeType].memo, activeType === 'external');
@@ -336,12 +339,23 @@
     if (activeType === 'pumui') {
       const d = forms.pumui;
       const t = calcPumuiTotals();
+      if (opts.forEdufinePumui) {
+        // K-에듀파인 품의등록 '* 개요' 전용: 예산과목·납품기한·세부산출내역은 하단 전용 칸에 들어가므로 핵심 개요만 깔끔히 작성
+        const brief = [
+          `1. 품의 건명: ${d.title || ''}`,
+          `2. 지출 사유: ${d.reason || ''}`,
+          `3. 소요 금액: ${t.korean}${d.vatIncluded ? ' (부가가치세 포함)' : ` (공급가액 ₩${t.subtotal.toLocaleString('ko-KR')}, 부가세 ₩${t.vat.toLocaleString('ko-KR')})`}`,
+        ];
+        if (d.note) brief.push(`※ 비고: ${d.note}`);
+        brief[brief.length - 1] = `${brief[brief.length - 1]}  끝.`;
+        return brief.join('\n');
+      }
       const lines = [
         `1. 품의 건명: ${d.title || ''}`,
         `2. 지출 사유: ${d.reason || ''}`,
         `3. 소요 금액: ${t.korean}${d.vatIncluded ? ' (부가가치세 포함)' : ` (공급가액 ₩${t.subtotal.toLocaleString('ko-KR')}, 부가세 ₩${t.vat.toLocaleString('ko-KR')})`}`,
         `4. 예산 과목: ${d.budgetCode || ''}`,
-        d.dueDate ? `5. 납품(집행) 기한: ${d.dueDate}` : '',
+        includeDueDate && d.dueDate ? `5. 납품(집행) 기한: ${d.dueDate}` : '',
         '',
         '【세부 산출 내역】',
       ].filter((v) => v !== '');
@@ -371,11 +385,84 @@
     (d.schedule || []).forEach((s, idx) => {
       lines.push(`  ${idx + 1}) [${s.time || ''}] ${s.content || ''}${s.owner ? ` (담당: ${s.owner})` : ''}`);
     });
-    if (d.budgetSummary) lines.push(`6. ${isReport ? '예산 집행 내역' : '소요 예산'}: ${d.budgetSummary}`);
-    if (d.effectOrResult) lines.push(`7. ${isReport ? '추진 결과 및 성과' : '기대 효과'}: ${d.effectOrResult}`);
-    if (d.nextSteps) lines.push(`8. ${isReport ? '개선점 및 향후 계획' : '향후 추진 일정'}: ${d.nextSteps}`);
+    let nextNum = 6;
+    if (d.budgetSummary) lines.push(`${nextNum++}. ${isReport ? '예산 집행 내역' : '소요 예산'}: ${d.budgetSummary}`);
+    if (d.effectOrResult) lines.push(`${nextNum++}. ${isReport ? '추진 결과 및 성과' : '기대 효과'}: ${d.effectOrResult}`);
+    if (d.nextSteps) lines.push(`${nextNum++}. ${isReport ? '개선점 및 향후 계획' : '향후 추진 일정'}: ${d.nextSteps}`);
     lines.push('  끝.');
     return lines.join('\n');
+  }
+
+  function buildPlanEdufineParts() {
+    const d = forms.plan;
+    const isReport = d.subMode === 'report';
+    const beforeLines = [
+      `1. 목적: ${d.purpose || ''}`,
+      `2. 일시(기간): ${d.period || ''}`,
+      `3. 장소: ${d.place || ''}`,
+      `4. 대상: ${d.target || ''}`,
+      '5. 세부 추진 내용',
+    ];
+    const validSched = (d.schedule || []).filter((s) => String(s.time || s.content || s.owner || '').trim());
+    const table = validSched.length > 0
+      ? {
+        type: 'table',
+        headers: ['일시 / 차시', '세부 내용', '담당'],
+        rows: validSched.map((s) => [
+          String(s.time || '').trim(),
+          String(s.content || '').trim(),
+          String(s.owner || '').trim(),
+        ]),
+        colRatios: [0.24, 0.58, 0.18],
+        alignments: ['center', 'left', 'center'],
+      }
+      : null;
+    const afterLines = [];
+    let nextNum = 6;
+    if (d.budgetSummary) afterLines.push(`${nextNum++}. ${isReport ? '예산 집행 내역' : '소요 예산'}: ${d.budgetSummary}`);
+    if (d.effectOrResult) afterLines.push(`${nextNum++}. ${isReport ? '추진 결과 및 성과' : '기대 효과'}: ${d.effectOrResult}`);
+    if (d.nextSteps) afterLines.push(`${nextNum++}. ${isReport ? '개선점 및 향후 계획' : '향후 추진 일정'}: ${d.nextSteps}`);
+    afterLines.push('  끝.');
+    return {
+      beforeText: beforeLines.join('\n'),
+      table,
+      afterText: afterLines.join('\n'),
+    };
+  }
+
+  function buildEdufineBodyBlocks(target) {
+    if (target !== 'draft' || activeType !== 'plan') return null;
+    const parts = buildPlanEdufineParts();
+    if (!parts.table) return null;
+    return [
+      { type: 'text', text: parts.beforeText },
+      parts.table,
+      { type: 'text', text: parts.afterText },
+    ];
+  }
+
+  function buildPlanDraftHwpHtml() {
+    const parts = buildPlanEdufineParts();
+    const tdBase = 'border:1px solid #666;padding:5px 8px;font-size:10pt;';
+    const thBase = 'border:1px solid #666;padding:5px 8px;font-size:10pt;background:#e8f4f2;font-weight:bold;text-align:center;';
+    const tableHtml = parts.table
+      ? `<table style="width:100%;border-collapse:collapse;margin:6px 0 8px;"><thead><tr><th style="${thBase}width:24%;">일시 / 차시</th><th style="${thBase}width:58%;">세부 내용</th><th style="${thBase}width:18%;">담당</th></tr></thead><tbody>${parts.table.rows.map((r) => `<tr><td style="${tdBase}text-align:center;">${escHtml(r[0])}</td><td style="${tdBase}">${escHtml(r[1])}</td><td style="${tdBase}text-align:center;">${escHtml(r[2])}</td></tr>`).join('')}</tbody></table>`
+      : '';
+    return `<div style="font-family:'맑은 고딕',Malgun Gothic,sans-serif;font-size:10.5pt;line-height:1.75;color:#111;">${textToHwpParagraphs(parts.beforeText)}${tableHtml}${textToHwpParagraphs(parts.afterText)}</div>`;
+  }
+
+  function textToHwpParagraphs(text) {
+    return String(text || '')
+      .replace(/\r\n/g, '\n')
+      .split('\n')
+      .map((line) => {
+        if (!line) return '<p style="margin:0;padding:0;line-height:1.7;">&nbsp;</p>';
+        const escaped = escHtml(line)
+          .replace(/^ +/, (m) => '&nbsp;'.repeat(m.length))
+          .replace(/  +/g, (m) => '&nbsp;'.repeat(m.length));
+        return `<p style="margin:0;padding:0;line-height:1.7;">${escaped}</p>`;
+      })
+      .join('');
   }
 
   function buildHwpHtml() {
@@ -399,7 +486,7 @@
         ? `<p style="text-align:center;font-size:14pt;font-weight:bold;letter-spacing:4px;margin-top:24px;">${school}장</p>`
           + `<p style="font-size:9pt;color:#444;border-top:1px solid #999;padding-top:6px;margin-top:14px;">기안자: ${escHtml(authorLine)} | 시행일자: ${formatTodayKorean()}${prof.phone ? ` | 전화: ${escHtml(prof.phone)}` : ''}</p>`
         : `<p style="font-size:9pt;color:#444;border-top:1px solid #999;padding-top:6px;margin-top:16px;">기안자: ${escHtml(authorLine)} | 기안일자: ${formatTodayKorean()}</p>`;
-      return wrap(`<h2 style="text-align:center;font-size:15pt;letter-spacing:3px;margin:0 0 10px;">${school}</h2><table style="width:100%;border-collapse:collapse;margin-bottom:14px;">${metaRows}</table><div style="white-space:pre-wrap;">${escHtml(body)}</div>${footer}`);
+      return wrap(`<h2 style="text-align:center;font-size:15pt;letter-spacing:3px;margin:0 0 10px;">${school}</h2><table style="width:100%;border-collapse:collapse;margin-bottom:14px;">${metaRows}</table>${textToHwpParagraphs(body)}${footer}`);
     }
 
     if (activeType === 'pumui') {
@@ -593,6 +680,7 @@
       };
     } else if (type === 'pumui') {
       forms.pumui = {
+        aiMemo: p.aiMemo || '',
         title: p.title || '',
         budgetCode: p.budgetCode || '',
         reason: p.reason || '',
@@ -603,6 +691,7 @@
       };
     } else if (type === 'plan') {
       forms.plan = {
+        aiMemo: p.aiMemo || '',
         subMode: p.subMode === 'report' ? 'report' : 'plan',
         title: p.title || '',
         purpose: p.purpose || '',
@@ -659,6 +748,10 @@
       const d = forms.pumui;
       const t = calcPumuiTotals();
       box.innerHTML = `
+        <label class="dm-field">
+          <span>✨ AI 요청 메모 (한 줄만 적고 아래 생성 버튼을 누르면 품목표까지 자동 작성)</span>
+          <input type="text" id="fldPumuiAiMemo" class="dm-input" value="${escHtml(d.aiMemo || '')}" placeholder="예: 음악수업용 오선지 5권, 리코더 10개, 총 20만원 이내 품의서 작성해줘" />
+        </label>
         <label class="dm-field"><span>품의 제목 (건명)</span><input type="text" id="fldPumuiTitle" class="dm-input" value="${escHtml(d.title)}" /></label>
         <div class="dm-grid-2">
           <label class="dm-field"><span>예산 과목</span><input type="text" id="fldBudgetCode" class="dm-input" value="${escHtml(d.budgetCode)}" /></label>
@@ -688,6 +781,7 @@
         <label class="dm-field"><span>검수 · 계약 비고</span><input type="text" id="fldPumuiNote" class="dm-input" value="${escHtml(d.note)}" /></label>
       `;
 
+      $('fldPumuiAiMemo').addEventListener('input', (e) => { forms.pumui.aiMemo = e.target.value; });
       const bindP = (id, key) => $(id).addEventListener('input', (e) => { forms.pumui[key] = e.target.value; renderPaper(); });
       bindP('fldPumuiTitle', 'title');
       bindP('fldBudgetCode', 'budgetCode');
@@ -710,6 +804,10 @@
           <button type="button" class="dm-seg-btn ${isReport ? 'active' : ''}" id="btnSubReport">✅ 결과보고서</button>
         </div>
       </div>
+      <label class="dm-field">
+        <span>✨ AI 요청 메모 (한 줄만 적고 아래 생성 버튼을 누르면 세부 일정표까지 자동 작성)</span>
+        <input type="text" id="fldPlanAiMemo" class="dm-input" value="${escHtml(d.aiMemo || '')}" placeholder="예: 1·2학년 80명 대상 2학기 교내 독서토론 한마당 3시간 운영 계획서 만들어줘" />
+      </label>
       <label class="dm-field"><span>제목</span><input type="text" id="fldPlanTitle" class="dm-input" value="${escHtml(d.title)}" /></label>
       <label class="dm-field"><span>추진 목적</span><input type="text" id="fldPlanPurpose" class="dm-input" value="${escHtml(d.purpose)}" /></label>
       <div class="dm-grid-3">
@@ -735,6 +833,7 @@
     `;
     $('btnSubPlan').addEventListener('click', () => { forms.plan.subMode = 'plan'; renderForm(); renderPaper(); });
     $('btnSubReport').addEventListener('click', () => { forms.plan.subMode = 'report'; renderForm(); renderPaper(); });
+    $('fldPlanAiMemo').addEventListener('input', (e) => { forms.plan.aiMemo = e.target.value; });
     const bindPl = (id, key) => $(id).addEventListener('input', (e) => { forms.plan[key] = e.target.value; renderPaper(); });
     bindPl('fldPlanTitle', 'title');
     bindPl('fldPlanPurpose', 'purpose');
@@ -972,6 +1071,49 @@
     return '오프라인 모드에서는 위 4개 빠른 버튼이나 "일시를 ~로 바꿔줘 / 붙임에 ~ 추가해줘" 명령을 바로 처리합니다. 자유로운 AI 문장 수정은 우측 상단 [✨ AI 설정]에 무료 Gemini 키를 넣으시면 바로 활성화됩니다!';
   }
 
+  function applyStructuredAiResult(type, data) {
+    if (!data || typeof data !== 'object') return;
+    if (type === 'pumui') {
+      const cur = forms.pumui;
+      if (data.title !== undefined) cur.title = String(data.title || '');
+      if (data.budgetCode !== undefined) cur.budgetCode = String(data.budgetCode || '');
+      if (data.reason !== undefined) cur.reason = String(data.reason || '');
+      if (data.dueDate !== undefined) cur.dueDate = String(data.dueDate || '');
+      if (data.vatIncluded !== undefined) cur.vatIncluded = Boolean(data.vatIncluded);
+      if (data.note !== undefined) cur.note = String(data.note || '');
+      if (Array.isArray(data.items) && data.items.length > 0) {
+        cur.items = data.items.map((it) => ({
+          name: String((it && it.name) || ''),
+          spec: String((it && it.spec) || ''),
+          unit: String((it && it.unit) || '개'),
+          qty: Math.max(0, Number(it && it.qty) || 1),
+          unitPrice: Math.max(0, Number(it && it.unitPrice) || 0),
+          note: String((it && it.note) || ''),
+        }));
+      }
+      return;
+    }
+    if (type === 'plan') {
+      const cur = forms.plan;
+      if (data.subMode === 'report' || data.subMode === 'plan') cur.subMode = data.subMode;
+      if (data.title !== undefined) cur.title = String(data.title || '');
+      if (data.purpose !== undefined) cur.purpose = String(data.purpose || '');
+      if (data.period !== undefined) cur.period = String(data.period || '');
+      if (data.place !== undefined) cur.place = String(data.place || '');
+      if (data.target !== undefined) cur.target = String(data.target || '');
+      if (data.budgetSummary !== undefined) cur.budgetSummary = String(data.budgetSummary || '');
+      if (data.effectOrResult !== undefined) cur.effectOrResult = String(data.effectOrResult || '');
+      if (data.nextSteps !== undefined) cur.nextSteps = String(data.nextSteps || '');
+      if (Array.isArray(data.schedule) && data.schedule.length > 0) {
+        cur.schedule = data.schedule.map((s) => ({
+          time: String((s && s.time) || ''),
+          content: String((s && s.content) || ''),
+          owner: String((s && s.owner) || ''),
+        }));
+      }
+    }
+  }
+
   async function handleChatSend(rawCmd) {
     const cmd = String(rawCmd || $('chatInput').value || '').trim();
     if (!cmd) return;
@@ -989,27 +1131,34 @@
     sendBtn.disabled = true;
     sendBtn.textContent = '수정 중…';
     try {
+      const currentData = (activeType === 'pumui' || activeType === 'plan')
+        ? forms[activeType]
+        : { title: getCurrentPaperTitle(), body: buildPlainText() };
       const res = await api.generateAi({
         docType: activeType,
         prompt: cmd,
         profile: persisted.profile,
-        currentData: { title: getCurrentPaperTitle(), body: buildPlainText() },
+        currentData,
         mode: 'chat',
       });
       if (res && res.ok && res.data) {
-        if (res.data.title) forms[activeType].title = res.data.title;
-        if (res.data.body && (activeType === 'internal' || activeType === 'external')) {
-          forms[activeType].renderedBody = normalizeOfficialRules(res.data.body);
+        if (activeType === 'pumui' || activeType === 'plan') {
+          applyStructuredAiResult(activeType, res.data);
+        } else {
+          if (res.data.title) forms[activeType].title = res.data.title;
+          if (res.data.body) {
+            forms[activeType].renderedBody = normalizeOfficialRules(res.data.body);
+          }
         }
         renderForm();
         renderPaper();
-        appendChatBubble('bot', res.data.reply || '요청하신 내용을 공문 규정에 맞춰 수정했습니다!');
+        appendChatBubble('bot', res.data.reply || '요청하신 내용을 반영해 수정했습니다!');
       } else {
         appendChatBubble('bot', (res && res.error) || 'AI 수정에 실패해 오프라인 규칙으로 시도합니다.');
       }
     } finally {
       sendBtn.disabled = false;
-      sendBtn.textContent = '전송';
+      sendBtn.textContent = '보내기';
     }
   }
 
@@ -1091,12 +1240,77 @@
       }
     });
 
-    // [⇄ 공문 서식(1. 가. 1))으로 초안 생성하기]
+    // [⇄ 공문 서식 / 품의서 / 계획서 초안 생성하기]
     $('btnGenerateDraft').addEventListener('click', async () => {
       const btn = $('btnGenerateDraft');
+      const hasApiKey = Boolean((persisted.geminiApiKey || '').trim());
+
       if (activeType === 'pumui' || activeType === 'plan') {
-        renderPaper();
-        showToast('오른쪽 A4 미리보기에 최신 내용을 반영했습니다!', 'success');
+        const d = forms[activeType];
+        const aiMemo = String(d.aiMemo || '').trim();
+        const promptParts = [];
+        if (aiMemo) promptParts.push(`요청 메모: ${aiMemo}`);
+        if (d.title) promptParts.push(`제목: ${d.title}`);
+        if (activeType === 'pumui') {
+          if (d.budgetCode) promptParts.push(`예산과목: ${d.budgetCode}`);
+          if (d.reason) promptParts.push(`지출사유: ${d.reason}`);
+          if (d.dueDate) promptParts.push(`집행기한: ${d.dueDate}`);
+          const validIts = (d.items || []).filter((it) => it && String(it.name || '').trim());
+          if (validIts.length > 0) promptParts.push(`기존 품목 참고: ${JSON.stringify(validIts)}`);
+        } else {
+          promptParts.push(`문서 성격: ${d.subMode === 'report' ? '결과보고서(report)' : '운영 계획서(plan)'}`);
+          if (d.purpose) promptParts.push(`목적: ${d.purpose}`);
+          if (d.period) promptParts.push(`일시/기간: ${d.period}`);
+          if (d.place) promptParts.push(`장소: ${d.place}`);
+          if (d.target) promptParts.push(`대상: ${d.target}`);
+          if (d.budgetSummary) promptParts.push(`예산: ${d.budgetSummary}`);
+        }
+
+        if (!hasApiKey) {
+          renderPaper();
+          showToast(
+            aiMemo
+              ? 'AI 자동 작성을 사용하려면 좌측 하단 [✨ AI]에서 무료 Gemini API 키를 연결해 주세요!'
+              : '오른쪽 A4 미리보기에 반영했습니다! (좌측 하단 [✨ AI] 키 연결 시 AI 자동 작성 가능)',
+            aiMemo ? 'warn' : 'success',
+          );
+          return;
+        }
+
+        if (promptParts.length === 0 || (activeType === 'plan' && promptParts.length === 1 && !aiMemo && !d.title && !d.purpose)) {
+          showToast('AI 요청 메모나 제목을 먼저 입력해 주세요.', 'warn');
+          return;
+        }
+
+        btn.disabled = true;
+        btn.textContent = activeType === 'pumui'
+          ? '✨ AI가 지출품의서와 품목 산출표를 작성 중…'
+          : '✨ AI가 계획서와 세부 추진 일정표를 작성 중…';
+        try {
+          const res = await api.generateAi({
+            docType: activeType,
+            prompt: promptParts.join('\n'),
+            profile: persisted.profile,
+            currentData: d,
+            mode: 'draft',
+          });
+          if (res && res.ok && res.data) {
+            applyStructuredAiResult(activeType, res.data);
+            renderForm();
+            renderPaper();
+            showToast(
+              activeType === 'pumui'
+                ? `AI(${res.model})가 지출품의서와 품목표를 작성했습니다!`
+                : `AI(${res.model})가 계획서와 세부 일정표를 작성했습니다!`,
+              'success',
+            );
+          } else {
+            showToast((res && res.error) || 'AI 초안 생성에 실패했습니다.', 'warn');
+          }
+        } finally {
+          btn.disabled = false;
+          btn.textContent = (MODE_META[activeType] || MODE_META.internal).cta;
+        }
         return;
       }
 
@@ -1108,7 +1322,7 @@
       }
 
       // Gemini API 키가 있으면 AI로 고품질 생성, 없으면 즉시 오프라인 행정규정 자동 변환!
-      if ((persisted.geminiApiKey || '').trim()) {
+      if (hasApiKey) {
         btn.disabled = true;
         btn.textContent = '✨ AI가 공문 서식(1. 가. 1))으로 초안을 작성 중…';
         try {
@@ -1144,9 +1358,9 @@
       if (activeType === 'internal' || activeType === 'external') {
         forms[activeType] = { title: '', memo: '', receiver: activeType === 'internal' ? '내부결재' : '', via: '', renderedBody: '' };
       } else if (activeType === 'pumui') {
-        forms.pumui = { title: '', budgetCode: '', reason: '', dueDate: '', vatIncluded: true, items: [{ name: '', spec: '', unit: '개', qty: 1, unitPrice: 0, note: '' }], note: '' };
+        forms.pumui = { aiMemo: '', title: '', budgetCode: '', reason: '', dueDate: '', vatIncluded: true, items: [{ name: '', spec: '', unit: '개', qty: 1, unitPrice: 0, note: '' }], note: '' };
       } else {
-        forms.plan = { subMode: 'plan', title: '', purpose: '', period: '', place: '', target: '', schedule: [{ time: '', content: '', owner: '' }], budgetSummary: '', effectOrResult: '', nextSteps: '' };
+        forms.plan = { aiMemo: '', subMode: 'plan', title: '', purpose: '', period: '', place: '', target: '', schedule: [{ time: '', content: '', owner: '' }], budgetSummary: '', effectOrResult: '', nextSteps: '' };
       }
       renderForm();
       renderPaper();
@@ -1201,16 +1415,46 @@
 
     const sendEdu = async (target) => {
       await recordRecentDoc();
+      const formSel = $('edufineFormSelect');
+      const selectedForm = target === 'draft'
+        ? (formSel ? formSel.value : (persisted.edufineFormName || ''))
+        : '';
+      // K-에듀파인 기안창에는 학교명·수신·제목·기안자가 이미 서식에 있으므로 순수 본문 텍스트만 클립보드에 담아야 줄바꿈과 양식이 깨지지 않음
+      // (단, 계획서/품의서를 기안창에 붙일 때는 세부 추진 내용 표가 유지되도록 HTML 및 구조화 bodyBlocks 함께 전달)
+      const useRichHtml = target === 'draft' && (activeType === 'pumui' || activeType === 'plan');
+      const richHtml = activeType === 'plan' && target === 'draft' ? buildPlanDraftHwpHtml() : buildHwpHtml();
+      const bodyBlocks = buildEdufineBodyBlocks(target);
       await api.openInEdufine({
         target,
         title: getCurrentPaperTitle(),
-        bodyText: buildPlainText(),
-        htmlText: buildHwpHtml(),
+        bodyText: buildPlainText({ forEdufinePumui: target === 'pumui', includeDueDate: target !== 'pumui' }),
+        htmlText: useRichHtml ? richHtml : '',
+        bodyBlocks,
+        formName: selectedForm,
+        items: activeType === 'pumui' ? (forms.pumui.items || []) : [],
+        dueDate: activeType === 'pumui' ? (forms.pumui.dueDate || '') : '',
+        budgetCode: activeType === 'pumui' ? (forms.pumui.budgetCode || '') : '',
       });
-      showToast(target === 'pumui' ? 'K-에듀파인 [품의] 화면으로 연동합니다!' : 'K-에듀파인 [기안] 화면으로 연동합니다!', 'success');
+      showToast(
+        target === 'pumui'
+          ? 'K-에듀파인 [품의] 화면으로 연동합니다! (본문 복사 완료)'
+          : (selectedForm
+            ? `K-에듀파인 [${selectedForm}]을 자동으로 열고 작성합니다!`
+            : 'K-에듀파인 [기안] 화면으로 연동합니다! (순수 본문 복사 완료)'),
+        'success',
+      );
     };
     $('btnSendEduDraft').addEventListener('click', () => sendEdu('draft'));
     $('btnSendEduPumui').addEventListener('click', () => sendEdu('pumui'));
+
+    if ($('edufineFormSelect')) {
+      $('edufineFormSelect').addEventListener('change', async () => {
+        const val = $('edufineFormSelect').value;
+        persisted.edufineFormName = val;
+        await api.saveState({ edufineFormName: val });
+        showToast(val ? `기본 기안 서식을 '${val}'(으)로 저장했습니다.` : '기안 연동 시 공용서식 목록만 열도록 설정했습니다.');
+      });
+    }
 
     // 채팅 이벤트
     $('btnChatSend').addEventListener('click', () => handleChatSend());
@@ -1372,6 +1616,16 @@
     persisted = initData.state || persisted;
     docTypes = initData.docTypes || [];
     presets = initData.presets || {};
+    edufineForms = initData.edufineForms || [];
+
+    const formSel = $('edufineFormSelect');
+    if (formSel && edufineForms.length > 0) {
+      formSel.innerHTML = edufineForms
+        .map((f) => `<option value="${escHtml(f.id)}">${escHtml(f.label)}</option>`)
+        .join('');
+      const savedForm = persisted.edufineFormName !== undefined ? persisted.edufineFormName : '표준서식(결재4인,협조4인)';
+      formSel.value = edufineForms.some((f) => f.id === savedForm) ? savedForm : '표준서식(결재4인,협조4인)';
+    }
 
     // 참고 사이트와 같은 직관적 첫 화면 예시로 초기화 (심폐소생술 연수 스타일 + 각 탭 첫 프리셋)
     const school = (persisted.profile && persisted.profile.schoolName) || '○○고등학교';

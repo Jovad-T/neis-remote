@@ -18,16 +18,64 @@ const {
 
 const { EDUCATION_OFFICES, getOfficeByCode } = require('../data/educationOffices');
 const { COLOR_PRESETS, THEMES } = require('../data/defaults');
-const { DOC_TYPES, BUILTIN_PRESETS, COMMON_PHRASES } = require('../data/docMakerDefaults');
+const { DOC_TYPES, BUILTIN_PRESETS, COMMON_PHRASES, EDUFINE_STANDARD_FORMS } = require('../data/docMakerDefaults');
+const {
+  NOTICE_TYPES,
+  PAPER_STYLES,
+  SLIP_MODES,
+  SEASONAL_GREETINGS,
+  NOTICE_PRESETS,
+} = require('../data/noticeMakerDefaults');
+const {
+  NEIS_MODES,
+  QUICK_COMMON_PHRASES,
+  SAMPLE_STUDENTS,
+  autoFixNeisTypos,
+  runCrossAuditDatasets,
+} = require('../data/neisAutoDefaults');
 const { ConfigStore } = require('./store');
 const { buildDocxBuffer, listGeminiModels, generateAiDraft } = require('./docMakerService');
+const {
+  buildNoticeDocxBuffer,
+  buildEdufineNoticeDraftText,
+  generateNoticeAiDraft,
+} = require('./noticeMakerService');
+const {
+  fileToDataUrl,
+  importSchoolTemplateFile,
+  importSchoolImageFile,
+  fillAttachedTemplateBuffer,
+} = require('./noticeTemplateService');
+const {
+  importStudentsFromFile,
+  buildCsvBuffer,
+  buildAuditReportCsvBuffer,
+  generateNeisEntryAi,
+} = require('./neisAutoService');
+const {
+  readNeisRosterFromView,
+  fillSingleNeisStudentInView,
+  readNeisActivityDatesFromView,
+  selectNeisActivityDateInView,
+  clickNeisSubTabInView,
+  probeNeisCurrentScreenInView,
+  clickNeisSearchButtonInView,
+  checkAndDismissNeisAlertInView,
+} = require('./neisAutoWebEngine');
+const { listWxsWindowHwnds, autoFillWxsDraft } = require('./wxsBridge');
 const {
   runKeepAliveCheck,
   scanMenusInView,
   navigateToMenuInView,
   launchServiceInPortalView,
   isServiceUiReady,
+  selectEdufineFormInView,
+  waitForEdufineEditorReady,
   fillEdufineFieldsInView,
+  probePumuiGridStateInView,
+  fillPumuiItemsInView,
+  fillPumuiDatesInView,
+  autoSelectPumuiBudgetInView,
   showNavCurtain,
   hideNavCurtain,
 } = require('./webAutomation');
@@ -290,6 +338,7 @@ function classifyServiceHost(host) {
 }
 
 function classifyServiceByUrlOrTitle(url, title) {
+  if (url && /^(?:file|tool):/i.test(String(url))) return null;
   try {
     const byHost = classifyServiceHost(new URL(url).hostname);
     if (byHost) return byHost;
@@ -316,7 +365,9 @@ function getLiveTabUrl(tab) {
 }
 
 function getLiveTabService(tab) {
+  if (!tab || tab.isTool || tab.key === 'tool') return null;
   const liveUrl = getLiveTabUrl(tab);
+  if (liveUrl && /^(?:file|tool):/i.test(liveUrl)) return null;
   try {
     const byHost = classifyServiceHost(new URL(liveUrl).hostname);
     if (byHost) return byHost;
@@ -333,8 +384,9 @@ function getLiveTabService(tab) {
 }
 
 function findTabByService(serviceKey) {
-  // 1순위: 실제 현재 URL 호스트가 정확히 해당 서비스인 탭 (eduptl.kr 탭이 나이스로 오인되는 버그 원천 차단)
+  // 1순위: 실제 현재 URL 호스트가 정확히 해당 서비스인 탭 (내장 도구 탭 및 eduptl.kr 오인 원천 차단)
   for (const tab of tabs.values()) {
+    if (tab.isTool || tab.key === 'tool') continue;
     if (getLiveTabService(tab) === serviceKey) return tab;
   }
   return null;
@@ -942,14 +994,37 @@ function createMainWindow() {
       }, 1200);
     } else {
       mainWindow.show();
-      mainWindow.restore();
+      if (initialMode === 'expanded') {
+        mainWindow.maximize();
+      } else {
+        mainWindow.restore();
+      }
       mainWindow.focus();
+      // 교육청이 이미 설정되어 있으면 실행 즉시 해당 교육청 업무포털 로그인 화면 자동 오픈
+      if (cfg.officeCode && initialMode === 'expanded') {
+        const portalUrl = getServiceUrl('portal');
+        if (portalUrl) {
+          createOrFocusTab({
+            id: 'portal',
+            key: 'portal',
+            title: '업무포털',
+            url: portalUrl,
+            isService: true,
+          });
+        }
+      }
+      layoutActiveView();
+      broadcastState(true);
       setTimeout(() => {
         if (mainWindow && !mainWindow.isDestroyed()) {
           mainWindow.show();
+          if (initialMode === 'expanded' && !mainWindow.isMaximized()) {
+            mainWindow.maximize();
+          }
           mainWindow.focus();
+          layoutActiveView();
         }
-      }, 400);
+      }, 350);
     }
   });
 
@@ -1041,12 +1116,30 @@ async function handleButtonTrigger(buttonId, opts = {}) {
       await openLocalAppOrPath(btn.localPath);
       return;
     }
+    if (btn.toolId === 'neis-auto') {
+      createOrFocusToolTab({
+        id: 'tool-neis-auto',
+        title: '🖥️ 나이스자동입력기',
+        htmlPath: path.join(__dirname, '..', 'renderer', 'tools', 'neis-auto.html'),
+        preloadPath: path.join(__dirname, '..', 'preload', 'neisAutoPreload.js'),
+      });
+      return;
+    }
     if (btn.toolId === 'doc-maker') {
       createOrFocusToolTab({
         id: 'tool-doc-maker',
         title: '📝 공문/품의 메이커',
         htmlPath: path.join(__dirname, '..', 'renderer', 'tools', 'doc-maker.html'),
         preloadPath: path.join(__dirname, '..', 'preload', 'docMakerPreload.js'),
+      });
+      return;
+    }
+    if (btn.toolId === 'notice-maker') {
+      createOrFocusToolTab({
+        id: 'tool-notice-maker',
+        title: '📮 가정통신문 메이커',
+        htmlPath: path.join(__dirname, '..', 'renderer', 'tools', 'notice-maker.html'),
+        preloadPath: path.join(__dirname, '..', 'preload', 'noticeMakerPreload.js'),
       });
       return;
     }
@@ -1648,6 +1741,7 @@ function registerIpcHandlers() {
     docTypes: DOC_TYPES,
     presets: BUILTIN_PRESETS,
     commonPhrases: COMMON_PHRASES,
+    edufineForms: EDUFINE_STANDARD_FORMS,
   }));
 
   ipcMain.handle('docMaker:save', (_e, patch) => {
@@ -1710,47 +1804,1371 @@ function registerIpcHandlers() {
     });
   });
 
-  ipcMain.handle('docMaker:openInEdufine', async (_e, payload = {}) => {
-    const target = payload.target === 'pumui' ? 'pumui' : 'draft';
-    const title = String(payload.title || '').trim();
-    const bodyText = String(payload.bodyText || '');
-    const htmlText = String(payload.htmlText || '');
+  let edufineAutoSeq = 0;
 
-    // 먼저 클립보드에 복사 (웹한글기안기·넥사크로 어디서든 Ctrl+V 즉시 가능)
+  async function launchAndAutoFillEdufine({ target = 'draft', title = '', bodyText = '', htmlText = '', bodyBlocks = null, formName = '', items = [], dueDate = '', budgetCode = '' } = {}) {
     if (htmlText) {
       clipboard.write({ text: bodyText, html: htmlText });
     } else {
       clipboard.writeText(bodyText);
     }
 
+    const myAutoSeq = ++edufineAutoSeq;
     const btnId = target === 'pumui' ? 'btn-edu-pumui' : 'btn-edu-draft';
     await handleButtonTrigger(btnId, {});
 
-    // K-에듀파인 화면이 열려 있으면 입력칸(제목·개요/본문) 자동 채우기 1회 시도
-    setTimeout(async () => {
+    const mySeq = navRequestSeq;
+    const isCancelled = () => mySeq !== navRequestSeq || myAutoSeq !== edufineAutoSeq;
+
+    const writeDiag = (info) => {
       try {
-        const eduTab = findTabByService('edufine') || tabs.get(activeTabId);
-        if (!eduTab || eduTab.view.webContents.isDestroyed()) return;
-        const filled = await fillEdufineFieldsInView(eduTab.view.webContents, {
-          target,
-          title,
-          bodyText,
-        });
+        const logPath = path.join(app.getPath('userData'), 'edufine-auto-debug.log');
+        fs.writeFileSync(logPath, JSON.stringify({ ts: new Date().toISOString(), ...info }, null, 2), 'utf8');
+      } catch {
+        // ignore
+      }
+    };
+
+    // 현재 보고 있는 K-에듀파인 탭을 최우선으로, 열려 있는 모든 K-에듀파인 탭 목록 반환
+    const getEdufineWcList = () => {
+      const list = [];
+      const seen = new Set();
+      const pushWc = (wc) => {
+        if (wc && !wc.isDestroyed() && !seen.has(wc.id)) {
+          seen.add(wc.id);
+          list.push(wc);
+        }
+      };
+      const active = activeTabId ? tabs.get(activeTabId) : null;
+      if (active && !active.isTool) pushWc(active.view.webContents);
+      for (const t of tabs.values()) {
+        if (!t.isTool && getLiveTabService(t) === 'edufine') pushWc(t.view.webContents);
+      }
+      for (const win of BrowserWindow.getAllWindows()) {
+        if (win !== mainWindow && !win.isDestroyed()) pushWc(win.webContents);
+      }
+      return list;
+    };
+
+    // 비동기 후속 파이프라인: 선택한 표준서식 1회 클릭 → 기안창(동일 탭/새 탭/별도 팝업창) 로딩 대기 → 제목·본문 자동 입력
+    (async () => {
+      const diagLog = { target, formName, steps: [] };
+      try {
+        const cleanForm = target === 'draft' ? String(formName || '').trim() : '';
+        const prevTabIds = new Set(tabs.keys());
+        const prevWinIds = new Set(BrowserWindow.getAllWindows().map((w) => w.id));
+        let openedForm = false;
+
+        const hasNewEditorWindow = () => {
+          const hasNewTab = Array.from(tabs.keys()).some((id) => !prevTabIds.has(id));
+          const hasNewWin = BrowserWindow.getAllWindows().some((w) => !w.isDestroyed() && !prevWinIds.has(w.id));
+          return hasNewTab || hasNewWin;
+        };
+
+        if (cleanForm) {
+          // 서식 클릭 전 열려 있던 기존 WXSClient 기안창 HWND 스냅샷 (새로 뜨는 창만 정확히 대상 지정!)
+          const existingWxsHwnds = process.platform === 'win32' ? await listWxsWindowHwnds() : [];
+          diagLog.existingWxsHwnds = existingWxsHwnds;
+
+          const formRes = await selectEdufineFormInView(getEdufineWcList, cleanForm, {
+            timeoutMs: 22000,
+            isCancelled,
+            hasNewEditorWindow,
+          });
+          diagLog.formRes = formRes;
+          if (isCancelled()) return;
+
+          if (formRes && formRes.matched) {
+            openedForm = true;
+            sendToast(`[K-에듀파인] '${formRes.matchedText || cleanForm}' 서식을 여는 중입니다…`, 'info');
+
+            // 외부 설치형 한글 기안기(WXSClient) 자동 입력을 즉시 병렬 대기 (창이 뜨면 1~2초 내 제목·본문·표 자동 입력!)
+            const wxsPromise = process.platform === 'win32'
+              ? autoFillWxsDraft({
+                title,
+                bodyText,
+                bodyBlocks,
+                formName: cleanForm,
+                excludeHwnds: existingWxsHwnds,
+                timeoutMs: 14000,
+              })
+              : Promise.resolve({ ok: false, reason: 'not_win32' });
+
+            // 동시에 내장 웹 팝업(웹한글기안기)이 뜨는지도 최대 2.5초 확인
+            const popWaitStart = Date.now();
+            while (Date.now() - popWaitStart < 2500 && !hasNewEditorWindow() && !isCancelled()) {
+              await new Promise((r) => setTimeout(r, 150));
+            }
+            diagLog.newWindowAppeared = hasNewEditorWindow();
+            diagLog.waitedPopupMs = Date.now() - popWaitStart;
+
+            if (!diagLog.newWindowAppeared) {
+              const wxsRes = await wxsPromise;
+              diagLog.wxsRes = wxsRes;
+              if (isCancelled()) return;
+              if (wxsRes && (wxsRes.filledTitle || wxsRes.filledBody)) {
+                writeDiag(diagLog);
+                if (wxsRes.filledTitle && wxsRes.filledBody) {
+                  sendToast(`'${cleanForm}'을 열고 제목·본문을 자동으로 입력했습니다!`, 'success');
+                } else if (wxsRes.filledTitle) {
+                  sendToast(`'${cleanForm}' 제목을 자동 입력했습니다! 본문은 Ctrl+V로 붙여넣으세요.`, 'success');
+                } else {
+                  sendToast(`'${cleanForm}' 본문을 자동 입력했습니다!`, 'success');
+                }
+                return;
+              }
+            }
+          } else {
+            writeDiag(diagLog);
+            sendToast(`공용서식에서 '${cleanForm}'을(를) 찾지 못했습니다. 서식을 직접 클릭한 뒤 Ctrl+V로 붙여넣으세요.`, 'warn');
+            return;
+          }
+        } else {
+          await new Promise((r) => setTimeout(r, 900));
+        }
+
+        if (isCancelled()) return;
+
+        // 외부 설치형 기안기(websocketNexacro.do)로 열려 내장 웹 팝업이 안 뜬 경우 18초 대기 없이 즉시 종료!
+        if (openedForm && !diagLog.newWindowAppeared) {
+          const curWc = getEdufineWcList()[0];
+          const quickCheck = curWc ? await waitForEdufineEditorReady(curWc, 1200, isCancelled) : { ready: false };
+          diagLog.quickInlineCheck = quickCheck;
+          if (!quickCheck.ready) {
+            writeDiag(diagLog);
+            return;
+          }
+        }
+
+        const getEditorWc = () => {
+          // 1순위: 서식 클릭 후 새로 열린 별도 팝업 BrowserWindow
+          for (const win of BrowserWindow.getAllWindows()) {
+            if (win !== mainWindow && !win.isDestroyed() && !prevWinIds.has(win.id)) {
+              return win.webContents;
+            }
+          }
+          // 2순위: 서식 클릭 후 새로 채택된 내장 탭
+          for (const [id, t] of tabs.entries()) {
+            if (!prevTabIds.has(id) && !t.isTool && !t.view.webContents.isDestroyed()) {
+              return t.view.webContents;
+            }
+          }
+          // 3순위: 현재 활성 탭 (동일 탭 내 기안작성 전환)
+          const active = activeTabId ? tabs.get(activeTabId) : null;
+          if (active && !active.isTool && !active.view.webContents.isDestroyed()) return active.view.webContents;
+          const all = getEdufineWcList();
+          return all[0] || null;
+        };
+
+        if (openedForm && diagLog.newWindowAppeared) {
+          const readyRes = await waitForEdufineEditorReady(getEditorWc, 10000, isCancelled);
+          diagLog.readyRes = readyRes;
+          if (isCancelled()) return;
+        }
+
+        const editorWc = getEditorWc();
+        if (!editorWc || editorWc.isDestroyed()) {
+          writeDiag(diagLog);
+          return;
+        }
+        diagLog.editorUrl = editorWc.getURL();
+
+        let filled = { filledTitle: false, filledBody: false };
+
+        if (target === 'pumui') {
+          // 품의등록 화면은 업무관리→학교회계 전환 및 넥사크로 로딩에 시간이 걸릴 수 있으므로 최대 15초간 320ms 간격 감시 후 뜨는 즉시 입력!
+          const pumuiStart = Date.now();
+          let attempt = 0;
+          while (Date.now() - pumuiStart < 15000 && (!filled.filledTitle || !filled.filledBody) && !isCancelled()) {
+            attempt++;
+            const curWc = getEditorWc();
+            if (curWc && !curWc.isDestroyed()) {
+              const tryRes = await fillEdufineFieldsInView(curWc, {
+                target: 'pumui',
+                title: filled.filledTitle ? '' : title,
+                bodyText: filled.filledBody ? '' : bodyText,
+              });
+              diagLog.lastFill = tryRes;
+              diagLog.pumuiAttempts = attempt;
+              filled = {
+                filledTitle: filled.filledTitle || tryRes.filledTitle,
+                filledBody: filled.filledBody || tryRes.filledBody,
+              };
+              if (filled.filledTitle && filled.filledBody) break;
+            }
+            await new Promise((r) => setTimeout(r, 320));
+          }
+          // 집행기한(dueDate) → 요구일자, +1개월 → 완료요구일자 자동 입력
+          if (dueDate && !isCancelled()) {
+            const dWc = getEditorWc();
+            if (dWc && !dWc.isDestroyed()) {
+              const dateRes = await fillPumuiDatesInView(dWc, dueDate);
+              diagLog.pumuiDatesFill = dateRes;
+            }
+          }
+        } else {
+          filled = await fillEdufineFieldsInView(editorWc, { target, title, bodyText });
+          diagLog.firstFill = filled;
+
+          if (openedForm && diagLog.newWindowAppeared && (!filled.filledBody || !filled.filledTitle) && !isCancelled()) {
+            await new Promise((r) => setTimeout(r, 1500));
+            const retryWc = getEditorWc();
+            if (retryWc && !retryWc.isDestroyed() && !isCancelled()) {
+              const retryRes = await fillEdufineFieldsInView(retryWc, {
+                target,
+                title: filled.filledTitle ? '' : title,
+                bodyText: filled.filledBody ? '' : bodyText,
+              });
+              diagLog.retryFill_1 = retryRes;
+              filled = {
+                filledTitle: filled.filledTitle || retryRes.filledTitle,
+                filledBody: filled.filledBody || retryRes.filledBody,
+              };
+            }
+          }
+        }
+
+        writeDiag(diagLog);
+
+        const validItems = target === 'pumui'
+          ? (Array.isArray(items) ? items.filter((it) => it && String(it.name || '').trim()) : [])
+          : [];
+
+        if (target === 'pumui' && !isCancelled()) {
+          const curWc = getEditorWc();
+          let gridState = curWc ? await probePumuiGridStateInView(curWc) : { ready: false, hasBudgetRow: false };
+          diagLog.pumuiGridStateBefore = gridState;
+
+          // 1) 예산내역이 비어 있고 4번 예산 과목이 있으면 [예산선택] 팝업을 자동으로 열어 권한 예산 매칭·적용 시도!
+          let budgetAutoMatched = false;
+          let budgetAutoRes = null;
+          if (curWc && !gridState.hasBudgetRow && budgetCode) {
+            budgetAutoRes = await autoSelectPumuiBudgetInView(curWc, budgetCode, { isCancelled });
+            diagLog.pumuiBudgetAuto = budgetAutoRes;
+            if (isCancelled()) return;
+            gridState = await probePumuiGridStateInView(curWc);
+            diagLog.pumuiGridStateAfterBudget = gridState;
+            budgetAutoMatched = Boolean(budgetAutoRes && budgetAutoRes.matched && gridState.hasBudgetRow);
+          }
+
+          // 2) 예산내역이 준비되었고 품목이 있으면 품목내역 즉시 자동 입력!
+          if (curWc && gridState.hasBudgetRow && !gridState.modalOpen && validItems.length > 0 && gridState.itemRowCount === 0) {
+            const itemRes = await fillPumuiItemsInView(curWc, validItems);
+            diagLog.pumuiItemsFill = itemRes;
+            writeDiag(diagLog);
+            if (itemRes && itemRes.ok) {
+              sendToast(
+                budgetAutoMatched
+                  ? `제목·개요·일자·예산 선택 및 품목내역 ${itemRes.filledCount}건을 모두 자동 입력했습니다!`
+                  : `품의 제목·개요·일자 및 품목내역 ${itemRes.filledCount}건을 자동으로 입력했습니다!`,
+                'success',
+              );
+              return;
+            }
+          } else if (curWc && validItems.length > 0 && !gridState.hasBudgetRow) {
+            writeDiag(diagLog);
+            const openedPopup = Boolean(budgetAutoRes && budgetAutoRes.openedPopup);
+            sendToast(
+              openedPopup
+                ? `제목·개요·일자 입력 완료! '${budgetCode}' 일치 권한 예산이 없어 [예산선택]을 열어두었습니다. 예산을 고르시면 품목내역 ${validItems.length}건이 자동 입력됩니다.`
+                : `제목·개요·일자 입력 완료! [예산선택]에서 예산을 고르시면 품목내역 ${validItems.length}건이 자동으로 채워집니다.`,
+              'success',
+            );
+            // 백그라운드에서 최대 3분간 예산 선택 완료 감시 → 선택 즉시 품목내역 자동 입력!
+            const watchStart = Date.now();
+            while (Date.now() - watchStart < 180000 && !isCancelled()) {
+              await new Promise((r) => setTimeout(r, 700));
+              const wWc = getEditorWc();
+              if (!wWc || wWc.isDestroyed()) break;
+              const st = await probePumuiGridStateInView(wWc);
+              if (st.hasBudgetRow && !st.modalOpen) {
+                await new Promise((r) => setTimeout(r, 450));
+                if (isCancelled() || wWc.isDestroyed()) break;
+                const itemRes = await fillPumuiItemsInView(wWc, validItems);
+                diagLog.pumuiItemsFill = itemRes;
+                writeDiag(diagLog);
+                if (itemRes && itemRes.ok) {
+                  sendToast(`예산 선택을 감지해 품목내역 ${itemRes.filledCount}건을 자동으로 입력했습니다!`, 'success');
+                }
+                break;
+              }
+            }
+            return;
+          }
+          writeDiag(diagLog);
+        }
+
         if (filled.filledTitle && filled.filledBody) {
-          sendToast('K-에듀파인 제목·내용을 자동 채웠습니다! (클립보드 복사 완료)', 'success');
+          sendToast(
+            openedForm
+              ? `'${cleanForm}'을 열고 제목·본문을 자동으로 작성했습니다!`
+              : 'K-에듀파인 제목·내용을 자동 채웠습니다! (클립보드 복사 완료)',
+            'success',
+          );
         } else if (filled.filledTitle) {
-          sendToast('K-에듀파인 제목을 자동 채웠습니다! 본문은 Ctrl+V로 바로 붙여넣으세요.', 'success');
+          sendToast(
+            openedForm
+              ? `'${cleanForm}' 제목을 채웠습니다! 본문 칸 클릭 후 Ctrl+V로 붙여넣으세요.`
+              : 'K-에듀파인 제목을 자동 채웠습니다! 본문은 Ctrl+V로 바로 붙여넣으세요.',
+            'success',
+          );
         } else if (filled.filledBody) {
           sendToast('K-에듀파인 내용을 자동 채웠습니다! (클립보드 복사 완료)', 'success');
         } else {
-          sendToast('클립보드에 복사했습니다! K-에듀파인 편집창에서 Ctrl+V로 바로 붙여넣으세요.', 'info');
+          sendToast(
+            openedForm
+              ? `'${cleanForm}'을 열었습니다! 본문에 Ctrl+V로 바로 붙여넣으세요.`
+              : '클립보드에 복사했습니다! K-에듀파인 편집창에서 Ctrl+V로 바로 붙여넣으세요.',
+            'info',
+          );
+        }
+      } catch (err) {
+        diagLog.error = err ? err.message : String(err);
+        writeDiag(diagLog);
+      }
+    })();
+  }
+
+  ipcMain.handle('docMaker:openInEdufine', async (_e, payload = {}) => {
+    const curState = store.getDocMakerState();
+    const target = payload.target === 'pumui' ? 'pumui' : 'draft';
+    const title = String(payload.title || '').trim();
+    const bodyText = String(payload.bodyText || '');
+    const htmlText = String(payload.htmlText || '');
+    const bodyBlocks = Array.isArray(payload.bodyBlocks) && payload.bodyBlocks.length > 0 ? payload.bodyBlocks : null;
+    const formName = payload.formName !== undefined ? String(payload.formName || '') : String(curState.edufineFormName || '');
+    const items = Array.isArray(payload.items) ? payload.items : [];
+    const dueDate = String(payload.dueDate || '').trim();
+    const budgetCode = String(payload.budgetCode || '').trim();
+
+    await launchAndAutoFillEdufine({ target, title, bodyText, htmlText, bodyBlocks, formName, items, dueDate, budgetCode });
+    return { ok: true };
+  });
+
+  // ==================== 내장 도구: 📮 가정통신문 메이커 IPC ====================
+  const enrichNoticeState = (st) => {
+    const tpl = (st && st.schoolTemplate) || {};
+    return {
+      ...st,
+      schoolTemplate: {
+        ...tpl,
+        bannerDataUrl: tpl.bannerImagePath ? fileToDataUrl(tpl.bannerImagePath) : '',
+        logoDataUrl: tpl.logoImagePath ? fileToDataUrl(tpl.logoImagePath) : '',
+        attachedFileExists: Boolean(tpl.attachedFilePath && fs.existsSync(tpl.attachedFilePath)),
+      },
+    };
+  };
+
+  ipcMain.handle('noticeMaker:init', () => ({
+    state: enrichNoticeState(store.getNoticeMakerState()),
+    noticeTypes: NOTICE_TYPES,
+    paperStyles: PAPER_STYLES,
+    slipModes: SLIP_MODES,
+    seasonalGreetings: SEASONAL_GREETINGS,
+    presets: NOTICE_PRESETS,
+  }));
+
+  ipcMain.handle('noticeMaker:save', (_e, patch) => {
+    const next = store.updateNoticeMakerState(patch || {});
+    return { ok: true, state: enrichNoticeState(next) };
+  });
+
+  ipcMain.handle('noticeMaker:copyRich', (_e, payload = {}) => {
+    const text = String(payload.text || '');
+    const html = String(payload.html || '');
+    if (html) {
+      clipboard.write({ text, html });
+    } else {
+      clipboard.writeText(text);
+    }
+    return { ok: true };
+  });
+
+  ipcMain.handle('noticeMaker:exportDocx', async (_e, payload = {}) => {
+    const safeName = String(payload.title || '가정통신문')
+      .replace(/[\\/:*?"<>|]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 60) || '가정통신문';
+    const { canceled, filePath } = await dialog.showSaveDialog(mainWindow, {
+      title: '가정통신문 Word / 한글(.docx) 저장',
+      defaultPath: `${safeName}.docx`,
+      filters: [{ name: 'Word / 한글 호환 문서 (*.docx)', extensions: ['docx'] }],
+    });
+    if (canceled || !filePath) return { ok: false, canceled: true };
+    try {
+      const curState = store.getNoticeMakerState();
+      const buf = buildNoticeDocxBuffer({
+        ...payload,
+        schoolTemplate: curState.schoolTemplate || null,
+      });
+      fs.writeFileSync(filePath, buf);
+      sendToast(`가정통신문을 저장했습니다: ${path.basename(filePath)}`, 'success');
+      return { ok: true, filePath };
+    } catch (err) {
+      sendToast(`가정통신문 저장 실패: ${err.message}`, 'error');
+      return { ok: false, error: err.message };
+    }
+  });
+
+  ipcMain.handle('noticeMaker:pickTemplateFile', async () => {
+    const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
+      title: '학교 고유 가정통신문 양식 파일 첨부 (.hwpx / .docx / .hwp)',
+      properties: ['openFile'],
+      filters: [
+        { name: '한글·워드 양식 파일 (*.hwpx, *.docx, *.hwp)', extensions: ['hwpx', 'docx', 'hwp'] },
+        { name: '모든 파일 (*.*)', extensions: ['*'] },
+      ],
+    });
+    if (canceled || !filePaths || !filePaths[0]) return { ok: false, canceled: true };
+    try {
+      const imported = importSchoolTemplateFile(filePaths[0], app.getPath('userData'));
+      const cur = store.getNoticeMakerState();
+      const curTpl = cur.schoolTemplate || {};
+      const tplPatch = {
+        attachedFilePath: imported.attachedFilePath,
+        attachedFileName: imported.attachedFileName,
+        attachedFileExt: imported.attachedFileExt,
+        hasPlaceholders: imported.hasPlaceholders,
+        foundPlaceholders: imported.foundPlaceholders,
+      };
+      if (imported.extractedBannerPath && !curTpl.bannerImagePath) {
+        tplPatch.bannerImagePath = imported.extractedBannerPath;
+        tplPatch.bannerFileName = `${imported.attachedFileName}에서 자동 추출`;
+      }
+      if (imported.extractedLogoPath && !curTpl.logoImagePath) {
+        tplPatch.logoImagePath = imported.extractedLogoPath;
+        tplPatch.logoFileName = `${imported.attachedFileName}에서 자동 추출`;
+      }
+      if (imported.extractedHints.motto && !curTpl.motto) {
+        tplPatch.motto = imported.extractedHints.motto;
+      }
+      if (!curTpl.footerInfo && (imported.extractedHints.address || imported.extractedHints.phone)) {
+        tplPatch.footerInfo = [imported.extractedHints.address, imported.extractedHints.phone ? `전화 ${imported.extractedHints.phone}` : ''].filter(Boolean).join('  |  ');
+      }
+
+      const profilePatch = {};
+      if (imported.extractedHints.schoolName && (!cur.profile.schoolName || cur.profile.schoolName === '○○고등학교')) {
+        profilePatch.schoolName = imported.extractedHints.schoolName;
+      }
+      if (imported.extractedHints.phone && !cur.profile.phone) {
+        profilePatch.phone = imported.extractedHints.phone;
+      }
+      if (imported.extractedHints.address && !cur.profile.address) {
+        profilePatch.address = imported.extractedHints.address;
+      }
+
+      const next = store.updateNoticeMakerState({
+        ...(Object.keys(profilePatch).length > 0 ? { profile: profilePatch } : {}),
+        schoolTemplate: tplPatch,
+        paperStyle: (tplPatch.bannerImagePath || tplPatch.logoImagePath || tplPatch.motto) ? 'school' : cur.paperStyle,
+      });
+      return { ok: true, state: enrichNoticeState(next), imported };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  });
+
+  ipcMain.handle('noticeMaker:pickTemplateImage', async (_e, kind = 'banner') => {
+    const label = kind === 'banner' ? '학교 상단 헤더 배너 이미지 선택' : '학교 교표(로고) 이미지 선택';
+    const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
+      title: label,
+      properties: ['openFile'],
+      filters: [{ name: '이미지 파일 (*.png, *.jpg, *.jpeg, *.webp)', extensions: ['png', 'jpg', 'jpeg', 'webp'] }],
+    });
+    if (canceled || !filePaths || !filePaths[0]) return { ok: false, canceled: true };
+    try {
+      const saved = importSchoolImageFile(filePaths[0], kind, app.getPath('userData'));
+      const tplPatch = kind === 'banner'
+        ? { bannerImagePath: saved.filePath, bannerFileName: saved.fileName }
+        : { logoImagePath: saved.filePath, logoFileName: saved.fileName };
+      const next = store.updateNoticeMakerState({
+        schoolTemplate: tplPatch,
+        paperStyle: 'school',
+      });
+      return { ok: true, state: enrichNoticeState(next) };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  });
+
+  ipcMain.handle('noticeMaker:clearTemplateAsset', (_e, kind = 'all') => {
+    const cur = store.getNoticeMakerState();
+    const tpl = cur.schoolTemplate || {};
+    const patch = {};
+    const tryUnlink = (p) => { try { if (p && fs.existsSync(p)) fs.unlinkSync(p); } catch {} };
+
+    if (kind === 'file' || kind === 'all') {
+      tryUnlink(tpl.attachedFilePath);
+      Object.assign(patch, { attachedFilePath: '', attachedFileName: '', attachedFileExt: '', hasPlaceholders: false, foundPlaceholders: [] });
+    }
+    if (kind === 'banner' || kind === 'all') {
+      tryUnlink(tpl.bannerImagePath);
+      Object.assign(patch, { bannerImagePath: '', bannerFileName: '' });
+    }
+    if (kind === 'logo' || kind === 'all') {
+      tryUnlink(tpl.logoImagePath);
+      Object.assign(patch, { logoImagePath: '', logoFileName: '' });
+    }
+    if (kind === 'all') {
+      Object.assign(patch, { motto: '', footerInfo: '', alwaysApplyHeader: false });
+    }
+    const next = store.updateNoticeMakerState({ schoolTemplate: patch });
+    return { ok: true, state: enrichNoticeState(next) };
+  });
+
+  ipcMain.handle('noticeMaker:openAttachedTemplate', async (_e, payload = {}) => {
+    const cur = store.getNoticeMakerState();
+    const tpl = cur.schoolTemplate || {};
+    if (!tpl.attachedFilePath || !fs.existsSync(tpl.attachedFilePath)) {
+      return { ok: false, error: '첨부된 학교 원본 양식 파일이 없습니다. 먼저 [📎 학교양식]에서 파일을 첨부해 주세요.' };
+    }
+    const text = String(payload.text || '');
+    const html = String(payload.html || '');
+    if (html) clipboard.write({ text, html });
+    else if (text) clipboard.writeText(text);
+
+    const errStr = await shell.openPath(tpl.attachedFilePath);
+    if (errStr) return { ok: false, error: `양식 열기 실패: ${errStr}` };
+    sendToast('학교 원본 양식을 열었습니다! 본문이 복사되어 있으니 Ctrl+V로 바로 붙여넣으세요.', 'success');
+    return { ok: true };
+  });
+
+  ipcMain.handle('noticeMaker:exportFilledTemplate', async (_e, payload = {}) => {
+    const cur = store.getNoticeMakerState();
+    const tpl = cur.schoolTemplate || {};
+    if (!tpl.attachedFilePath || !fs.existsSync(tpl.attachedFilePath)) {
+      return { ok: false, error: '첨부된 학교 원본 양식 파일이 없습니다.' };
+    }
+    const ext = (tpl.attachedFileExt || path.extname(tpl.attachedFilePath)).toLowerCase();
+    if (ext !== '.hwpx' && ext !== '.docx') {
+      return { ok: false, error: '.hwp 파일은 [📂 원본열기] 후 Ctrl+V 붙여넣기를 이용해 주세요. 직접 채우기 저장은 .hwpx / .docx 양식에서 지원합니다.' };
+    }
+    const safeName = String(payload.title || '가정통신문')
+      .replace(/[\\/:*?"<>|]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 60) || '가정통신문';
+    const cleanExt = ext.replace('.', '');
+    const { canceled, filePath } = await dialog.showSaveDialog(mainWindow, {
+      title: `학교 고유 양식(.${cleanExt})에 내용 채워 저장`,
+      defaultPath: `${safeName}.${cleanExt}`,
+      filters: [{ name: `학교 양식 문서 (*.${cleanExt})`, extensions: [cleanExt] }],
+    });
+    if (canceled || !filePath) return { ok: false, canceled: true };
+    try {
+      const { buffer, replacedCount } = fillAttachedTemplateBuffer(tpl.attachedFilePath, payload);
+      fs.writeFileSync(filePath, buffer);
+      sendToast(
+        replacedCount > 0
+          ? `학교 양식에 ${replacedCount}개 항목을 채워 저장했습니다: ${path.basename(filePath)}`
+          : `학교 양식 사본을 저장했습니다 (양식 안에 {{제목}}·{{본문}} 태그가 없어 원본 그대로 저장됨)`,
+        replacedCount > 0 ? 'success' : 'warn',
+      );
+      return { ok: true, filePath, replacedCount };
+    } catch (err) {
+      sendToast(`양식 채우기 저장 실패: ${err.message}`, 'error');
+      return { ok: false, error: err.message };
+    }
+  });
+
+  ipcMain.handle('noticeMaker:exportPdf', async (event, payload = {}) => {
+    const safeName = String(payload.title || '가정통신문')
+      .replace(/[\\/:*?"<>|]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 60) || '가정통신문';
+    const { canceled, filePath } = await dialog.showSaveDialog(mainWindow, {
+      title: '가정통신문 PDF 저장 (A4)',
+      defaultPath: `${safeName}.pdf`,
+      filters: [{ name: 'PDF 문서 (*.pdf)', extensions: ['pdf'] }],
+    });
+    if (canceled || !filePath) return { ok: false, canceled: true };
+    try {
+      const pdfBuf = await event.sender.printToPDF({
+        pageSize: 'A4',
+        printBackground: true,
+        margins: { top: 0.4, bottom: 0.4, left: 0.4, right: 0.4 },
+      });
+      fs.writeFileSync(filePath, pdfBuf);
+      sendToast(`PDF로 저장했습니다: ${path.basename(filePath)}`, 'success');
+      return { ok: true, filePath };
+    } catch (err) {
+      sendToast(`PDF 저장 실패: ${err.message}`, 'error');
+      return { ok: false, error: err.message };
+    }
+  });
+
+  ipcMain.handle('noticeMaker:print', (event) => {
+    try {
+      event.sender.print({ silent: false, printBackground: true });
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  });
+
+  ipcMain.handle('noticeMaker:listModels', async (_e, payload = {}) => {
+    const curState = store.getNoticeMakerState();
+    const apiKey = payload.apiKey !== undefined ? payload.apiKey : curState.geminiApiKey;
+    return listGeminiModels(apiKey, { forceRefresh: Boolean(payload.forceRefresh) });
+  });
+
+  ipcMain.handle('noticeMaker:ai', async (_e, req = {}) => {
+    const curState = store.getNoticeMakerState();
+    const apiKey = req.apiKey !== undefined ? req.apiKey : curState.geminiApiKey;
+    const model = req.model || curState.geminiModel || 'auto';
+    return generateNoticeAiDraft({
+      apiKey,
+      model,
+      noticeType: req.noticeType || 'general',
+      prompt: req.prompt || '',
+      profile: req.profile || curState.profile,
+      currentData: req.currentData || {},
+      mode: req.mode || 'draft',
+    });
+  });
+
+  ipcMain.handle('noticeMaker:openEdufineDraft', async (_e, payload = {}) => {
+    const curState = store.getNoticeMakerState();
+    const docState = store.getDocMakerState();
+    const schoolName = (payload.schoolName || (curState.profile && curState.profile.schoolName) || '본교').trim();
+    const { draftTitle, draftBody } = buildEdufineNoticeDraftText({
+      title: payload.title,
+      target: payload.target,
+      noticeNo: payload.noticeNo,
+      bodySummary: payload.bodySummary,
+      schoolName,
+    });
+
+    const formName = payload.formName !== undefined ? String(payload.formName || '') : String(docState.edufineFormName || '');
+    await launchAndAutoFillEdufine({
+      target: 'draft',
+      title: draftTitle,
+      bodyText: draftBody,
+      htmlText: '',
+      formName,
+    });
+
+    return { ok: true, draftTitle, draftBody };
+  });
+
+  // ==================== 내장 도구: 🖥️ 나이스자동입력기 IPC ====================
+  let neisBatchCancelled = false;
+
+  ipcMain.handle('neisAuto:init', () => ({
+    state: store.getNeisAutoState(),
+    modes: NEIS_MODES,
+    commonPhrases: QUICK_COMMON_PHRASES,
+    sampleStudents: SAMPLE_STUDENTS,
+  }));
+
+  ipcMain.handle('neisAuto:save', (_e, patch) => {
+    const next = store.updateNeisAutoState(patch || {});
+    return { ok: true, state: next };
+  });
+
+  ipcMain.handle('neisAuto:copyText', (_e, text) => {
+    clipboard.writeText(String(text || ''));
+    return { ok: true };
+  });
+
+  ipcMain.handle('neisAuto:importFile', async () => {
+    const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
+      title: '학생 명렬·내용 엑셀(.xlsx) 또는 CSV 파일 불러오기',
+      properties: ['openFile'],
+      filters: [
+        { name: '엑셀 · CSV 파일 (*.xlsx, *.csv, *.tsv, *.txt)', extensions: ['xlsx', 'csv', 'tsv', 'txt'] },
+      ],
+    });
+    if (canceled || !filePaths || !filePaths[0]) return { ok: false, canceled: true };
+    try {
+      const res = importStudentsFromFile(filePaths[0]);
+      return { ok: true, ...res };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  });
+
+  ipcMain.handle('neisAuto:exportCsv', async (_e, payload = {}) => {
+    const safeName = String(payload.fileName || '나이스자동입력_백업')
+      .replace(/[\\/:*?"<>|]+/g, ' ')
+      .trim()
+      .slice(0, 50) || '나이스자동입력_백업';
+    const { canceled, filePath } = await dialog.showSaveDialog(mainWindow, {
+      title: '엑셀 호환 CSV 파일로 저장',
+      defaultPath: `${safeName}.csv`,
+      filters: [{ name: 'Excel CSV 파일 (*.csv)', extensions: ['csv'] }],
+    });
+    if (canceled || !filePath) return { ok: false, canceled: true };
+    try {
+      const buf = buildCsvBuffer(payload.students || []);
+      fs.writeFileSync(filePath, buf);
+      sendToast(`CSV 파일로 저장했습니다: ${path.basename(filePath)}`, 'success');
+      return { ok: true, filePath };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  });
+
+  ipcMain.handle('neisAuto:listModels', async (_e, payload = {}) => {
+    const cur = store.getNeisAutoState();
+    const apiKey = payload.apiKey !== undefined ? payload.apiKey : cur.geminiApiKey;
+    return listGeminiModels(apiKey, { forceRefresh: Boolean(payload.forceRefresh) });
+  });
+
+  ipcMain.handle('neisAuto:ai', async (_e, req = {}) => {
+    const cur = store.getNeisAutoState();
+    const apiKey = req.apiKey !== undefined ? req.apiKey : cur.geminiApiKey;
+    const model = req.model || cur.geminiModel || 'auto';
+    return generateNeisEntryAi({
+      apiKey,
+      model,
+      action: req.action || 'generate',
+      mode: req.mode || 'setuk',
+      subArea: req.subArea || 'auto',
+      subject: req.subject || '',
+      maxBytes: Number(req.maxBytes) || 1500,
+      student: req.student || {},
+      extraInstruction: req.extraInstruction || '',
+      nugaLogs: Array.isArray(req.nugaLogs) ? req.nugaLogs : [],
+    });
+  });
+
+  // 영역 + 창체 세부영역별 4세대 나이스 자동 이동 명세 (실제 4세대 나이스 학급담임 메뉴명 기준)
+  function getNeisRouteSpec(modeId = 'setuk', subArea = 'auto') {
+    const sub = subArea || 'auto';
+    if (modeId === 'creative' || modeId === 'creativeNuga') {
+      if (sub === 'club') {
+        return {
+          titleRe: /동아리활동/,
+          menuPath: ['학급담임', '창의적체험활동', '동아리활동관리(담임용)'],
+          keywords: ['동아리활동관리(담임용)', '동아리활동관리', '동아리활동'],
+          label: '동아리활동관리(담임용)',
+          subTabForRoster: '학생부자료기록',
+        };
+      }
+      if (sub === 'career') {
+        return {
+          titleRe: /진로활동/,
+          menuPath: ['학급담임', '창의적체험활동', '진로활동관리'],
+          keywords: ['진로활동관리', '진로활동'],
+          label: '진로활동관리',
+          subTabForRoster: '학생부자료기록',
+        };
+      }
+      return {
+        titleRe: /자율.?자치|자율활동/,
+        menuPath: ['학급담임', '창의적체험활동', '자율·자치활동(자율활동)관리'],
+        keywords: ['자율·자치활동(자율활동)관리', '자율자치활동(자율활동)관리', '자율·자치활동관리', '자율활동관리'],
+        label: '자율·자치활동(자율활동)관리',
+        subTabForRoster: '학생부자료기록',
+      };
+    }
+    if (modeId === 'behavior' || modeId === 'behaviorNuga') {
+      return {
+        titleRe: /행동특성/,
+        menuPath: ['학급담임', '행동특성및종합의견'],
+        keywords: ['행동특성및종합의견', '행동특성 및 종합의견', '행동특성'],
+        label: '행동특성및종합의견',
+        subTabForRoster: '',
+      };
+    }
+    if (modeId === 'attendance') {
+      return {
+        titleRe: /출결관리|출결특기/,
+        menuPath: ['학급담임', '출결관리', '출결관리'],
+        keywords: ['출결관리', '학급별출결관리', '출결특기사항'],
+        label: '출결관리',
+        subTabForRoster: '출결특기사항',
+      };
+    }
+    return {
+      titleRe: /과목별.?세부능력|세부능력.?및.?특기사항/,
+      menuPath: ['교과담임', '성적', '과목별세부능력및특기사항'],
+      keywords: ['과목별세부능력및특기사항', '세부능력및특기사항', '과목별세특'],
+      label: '과목별세부능력및특기사항',
+      subTabForRoster: '',
+    };
+  }
+
+  /**
+   * 사용자가 나이스 탭을 직접 켜지 않아도 해당 메뉴로 자동 이동 → 서브탭 전환 → [조회] 클릭까지 자동 준비!
+   */
+  async function ensureNeisModeScreenReady({ mode = 'setuk', subArea = 'auto', wantNuga = false, autoSearch = true, keepOnNeis = false } = {}) {
+    const prevTabId = activeTabId;
+    const restoreView = () => {
+      if (!keepOnNeis && prevTabId && tabs.has(prevTabId) && activeTabId !== prevTabId) {
+        activeTabId = prevTabId;
+        layoutActiveView();
+        broadcastState(true);
+      }
+    };
+
+    let neisTab = findTabByService('neis');
+    if (!neisTab || neisTab.view.webContents.isDestroyed()) {
+      // 업무포털이 열려 있으면 SSO로 나이스 자동 실행 시도
+      const portalTab = findTabByService('portal');
+      if (portalTab && !portalTab.view.webContents.isDestroyed()) {
+        const prevIds = new Set(tabs.keys());
+        activeTabId = portalTab.id;
+        layoutActiveView();
+        broadcastState(true);
+        const launched = await launchServiceInPortalView(portalTab.view.webContents, 'neis');
+        if (launched && launched.matched) {
+          sendToast('[나이스] 업무포털에서 나이스를 자동으로 여는 중…', 'info');
+          const t0 = Date.now();
+          let loginPageSeenAt = 0;
+          while (Date.now() - t0 < 16000) {
+            neisTab = findTabByService('neis') || Array.from(tabs.values()).find((t) => !prevIds.has(t.id) && !t.isTool);
+            if (neisTab && !neisTab.view.webContents.isDestroyed()) {
+              const curUrl = getLiveTabUrl(neisTab);
+              const isSsoRedirect = !curUrl || curUrl === 'about:blank' || (/sso|redirect|authcheck/i.test(curUrl) && !/main\.(do|jsp)/i.test(curUrl));
+              const ui = await isServiceUiReady(neisTab.view.webContents, 'neis');
+              if (ui && ui.ready) break;
+              if (!isSsoRedirect && !neisTab.isLoading && ui && ui.loginPage) {
+                if (!loginPageSeenAt) loginPageSeenAt = Date.now();
+                // SSO 자동 리다이렉트가 아닌 실제 로그인 화면에 3.5초 이상 머무를 때만 로그인 요청
+                if (Date.now() - loginPageSeenAt >= 3500) {
+                  activeTabId = neisTab.id;
+                  layoutActiveView();
+                  broadcastState(true);
+                  return { ok: false, error: '나이스 로그인이 필요합니다. 로그인 후 다시 버튼을 눌러 주세요.' };
+                }
+              } else {
+                loginPageSeenAt = 0;
+              }
+            }
+            await new Promise((r) => setTimeout(r, 250));
+          }
+        }
+      }
+    }
+
+    if (!neisTab || neisTab.view.webContents.isDestroyed()) {
+      restoreView();
+      return { ok: false, error: '열려 있는 나이스 탭이 없습니다. 먼저 업무포털/나이스에 로그인해 주세요.' };
+    }
+
+    const wc = neisTab.view.webContents;
+    const spec = getNeisRouteSpec(mode, subArea);
+    let probe = await probeNeisCurrentScreenInView(wc);
+    const alreadyOnScreen = Boolean(probe && probe.title && spec.titleRe.test(probe.title));
+
+    const hasExternalAuthPopup = () => BrowserWindow.getAllWindows().some((w) => w !== mainWindow && !w.isDestroyed());
+
+    const waitIfSecondAuth = async (curProbe) => {
+      if (!(curProbe && curProbe.needsSecondAuth) && !hasExternalAuthPopup()) return { waited: false, ok: true, probe: curProbe };
+      // 2차 인증 팝업이 뜨면 나이스 탭을 그대로 유지하고 사용자가 인증을 마칠 때까지 최대 90초 대기 후 자동 재개!
+      if (activeTabId !== neisTab.id) {
+        activeTabId = neisTab.id;
+        layoutActiveView();
+        broadcastState(true);
+      }
+      sendToast('🔐 나이스 2차 인증이 필요합니다. 인증을 완료하시면 자동으로 이어서 불러옵니다!', 'warn');
+      const authStart = Date.now();
+      let latest = curProbe;
+      while (Date.now() - authStart < 90000) {
+        await new Promise((r) => setTimeout(r, 600));
+        if (wc.isDestroyed()) return { waited: true, ok: false, error: '나이스 탭이 닫혔습니다.' };
+        latest = await probeNeisCurrentScreenInView(wc);
+        if (!latest.needsSecondAuth && !hasExternalAuthPopup()) {
+          await new Promise((r) => setTimeout(r, 500));
+          latest = await probeNeisCurrentScreenInView(wc);
+          return { waited: true, ok: true, probe: latest };
+        }
+      }
+      return { waited: true, ok: false, keepOnAuth: true, error: '2차 인증 대기 시간(90초)이 초과되었습니다. 인증 완료 후 다시 버튼을 눌러 주세요.' };
+    };
+
+    if (!alreadyOnScreen) {
+      // 나이스 메뉴 클릭은 뷰가 활성화된 상태에서 가장 정확하므로 잠시 전환 후 이동
+      activeTabId = neisTab.id;
+      layoutActiveView();
+      broadcastState(true);
+      await new Promise((r) => setTimeout(r, 150));
+
+      sendToast(`[나이스] '${spec.label}' 화면으로 자동 이동하는 중…`, 'info');
+      await navigateToMenuInView(() => wc, {
+        service: 'neis',
+        menuPath: spec.menuPath,
+        keywords: spec.keywords,
+        label: spec.label,
+      });
+
+      const waitStart = Date.now();
+      while (Date.now() - waitStart < 4500) {
+        await new Promise((r) => setTimeout(r, 320));
+        if (wc.isDestroyed()) break;
+        probe = await probeNeisCurrentScreenInView(wc);
+        if (probe.needsSecondAuth || hasExternalAuthPopup()) {
+          const authRes = await waitIfSecondAuth(probe);
+          if (!authRes.ok) {
+            return { ok: false, error: authRes.error, keepCurrentTab: true };
+          }
+          probe = authRes.probe;
+          // 2차 인증 직후 화면이 바로 열리지 않았으면 2.5초 추가 대기
+          const afterAuthStart = Date.now();
+          while (Date.now() - afterAuthStart < 2500 && !(probe && probe.title && spec.titleRe.test(probe.title))) {
+            await new Promise((r) => setTimeout(r, 300));
+            probe = await probeNeisCurrentScreenInView(wc);
+          }
+          break;
+        }
+        if (probe && probe.title && spec.titleRe.test(probe.title)) break;
+      }
+    } else if (probe.needsSecondAuth || hasExternalAuthPopup()) {
+      const authRes = await waitIfSecondAuth(probe);
+      if (!authRes.ok) {
+        return { ok: false, error: authRes.error, keepCurrentTab: true };
+      }
+      probe = authRes.probe;
+    }
+
+    // 목표 화면에 도달하지 못하고 홈 화면(월간일정/학교일지)에 머물러 있으면 학교일지 오클릭 방지 위해 즉시 중단!
+    probe = await probeNeisCurrentScreenInView(wc);
+    const isHomeDashboard = Boolean(probe && /월간일정|학교일지|전달사항/.test(probe.title || ''))
+      && !(probe && spec.titleRe.test(probe.title || ''));
+    if (isHomeDashboard || !(probe && spec.titleRe.test(probe.title || ''))) {
+      return {
+        ok: false,
+        error: `나이스에서 '${spec.label}' 화면이 아직 열리지 않았습니다. 좌측 메뉴에서 '${spec.label}'을 한 번 클릭한 뒤 다시 시도해 주세요.`,
+        keepCurrentTab: true,
+      };
+    }
+
+    // [누가기록] / [학생부자료기록] 서브탭 자동 전환 + 초기 콤보(*학년도) 바인딩 대기
+    if (wantNuga) {
+      const subRes = await clickNeisSubTabInView(wc, '누가기록');
+      if (subRes && subRes.ok && !subRes.alreadyActive) {
+        // 누가기록 탭 전환 직후 *학년도(2026) 및 활동일자 표가 자동 로드될 때까지 최대 2.4초 대기!
+        const initWait = Date.now();
+        while (Date.now() - initWait < 2400) {
+          await new Promise((r) => setTimeout(r, 260));
+          if (wc.isDestroyed()) break;
+          const p0 = await probeNeisCurrentScreenInView(wc);
+          if (p0 && (p0.hasDateRows || p0.hasStudentRows)) break;
+        }
+      }
+    } else if (spec.subTabForRoster) {
+      const subRes = await clickNeisSubTabInView(wc, spec.subTabForRoster);
+      if (subRes && subRes.ok && !subRes.alreadyActive) {
+        await new Promise((r) => setTimeout(r, 650));
+      }
+    }
+
+    // 데이터가 아직 조회되지 않았으면 [조회] 버튼 자동 클릭 (학년도 필수 입력 알림 시 900ms 후 1회 재시도)
+    if (autoSearch) {
+      probe = await probeNeisCurrentScreenInView(wc);
+      if (probe.needsSecondAuth || hasExternalAuthPopup()) {
+        const authRes = await waitIfSecondAuth(probe);
+        if (!authRes.ok) {
+          return { ok: false, error: authRes.error, keepCurrentTab: true };
+        }
+        probe = authRes.probe;
+      }
+      const needsSearch = wantNuga
+        ? (!probe.hasDateRows && !probe.hasStudentRows)
+        : !probe.hasStudentRows;
+      if (needsSearch) {
+        if (activeTabId !== neisTab.id) {
+          activeTabId = neisTab.id;
+          layoutActiveView();
+          broadcastState(true);
+          await new Promise((r) => setTimeout(r, 120));
+        }
+        let searchRes = await clickNeisSearchButtonInView(wc);
+        if (searchRes && searchRes.requiredFieldError) {
+          // *학년도 콤보가 늦게 바인딩된 경우: 알림 닫고 900ms 대기 후 [조회] 1회 재시도
+          await new Promise((r) => setTimeout(r, 900));
+          searchRes = await clickNeisSearchButtonInView(wc);
+        }
+        if (searchRes && searchRes.permissionError) {
+          restoreView();
+          return {
+            ok: false,
+            permissionError: true,
+            error: `나이스 [${spec.label}] 자료권한이 존재하지 않습니다 (CM000). 나이스에서 담당 학급·동아리·과목 권한을 확인해 주세요.`,
+          };
+        }
+        const s0 = Date.now();
+        while (Date.now() - s0 < 3000) {
+          await new Promise((r) => setTimeout(r, 260));
+          if (wc.isDestroyed()) break;
+          const permCheck = await checkAndDismissNeisAlertInView(wc, { dismissOnPermission: true });
+          if (permCheck && permCheck.permissionError) {
+            restoreView();
+            return {
+              ok: false,
+              permissionError: true,
+              error: `나이스 [${spec.label}] 자료권한이 존재하지 않습니다 (CM000). 나이스에서 담당 학급·동아리·과목 권한을 확인해 주세요.`,
+            };
+          }
+          probe = await probeNeisCurrentScreenInView(wc);
+          if (probe.needsSecondAuth || hasExternalAuthPopup()) {
+            const authRes = await waitIfSecondAuth(probe);
+            if (!authRes.ok) {
+              return { ok: false, error: authRes.error, keepCurrentTab: true };
+            }
+            probe = authRes.probe;
+          }
+          if ((wantNuga && (probe.hasDateRows || probe.hasStudentRows)) || (!wantNuga && probe.hasStudentRows)) break;
+        }
+      }
+    }
+
+    return { ok: true, neisTab, spec, alreadyOnScreen, restoreView };
+  }
+
+  ipcMain.handle('neisAuto:navigateMenu', async (_e, payload = {}) => {
+    const modeId = String(payload.mode || 'setuk');
+    const subArea = String(payload.subArea || 'auto');
+    const wantNuga = modeId === 'creativeNuga' || modeId === 'behaviorNuga';
+    const ready = await ensureNeisModeScreenReady({
+      mode: modeId,
+      subArea,
+      wantNuga,
+      autoSearch: true,
+      keepOnNeis: true,
+    });
+    if (!ready.ok) {
+      sendToast(ready.error || '나이스 화면을 열지 못했습니다.', 'warn');
+      return { ok: false, error: ready.error };
+    }
+    activeTabId = ready.neisTab.id;
+    layoutActiveView();
+    broadcastState(true);
+    return { ok: true };
+  });
+
+  ipcMain.handle('neisAuto:prepareScreen', async (_e, payload = {}) => {
+    const ready = await ensureNeisModeScreenReady({
+      mode: String(payload.mode || 'setuk'),
+      subArea: String(payload.subArea || 'auto'),
+      wantNuga: Boolean(payload.wantNuga),
+      autoSearch: payload.autoSearch !== false,
+      keepOnNeis: Boolean(payload.keepOnNeis),
+    });
+    if (!ready.ok) return { ok: false, error: ready.error };
+    return { ok: true, label: ready.spec.label };
+  });
+
+  ipcMain.handle('neisAuto:restoreToolTab', () => {
+    const toolTab = tabs.get('tool-neis-auto');
+    if (toolTab && !toolTab.view.webContents.isDestroyed()) {
+      activeTabId = toolTab.id;
+      layoutActiveView();
+      broadcastState(true);
+      return { ok: true };
+    }
+    return { ok: false };
+  });
+
+  ipcMain.handle('neisAuto:readRoster', async (_e, payload = {}) => {
+    const modeId = String((payload && payload.mode) || '');
+    const subArea = String((payload && payload.subArea) || 'auto');
+    const autoNavigate = payload && payload.autoNavigate !== false;
+    const isNugaMode = modeId === 'creativeNuga' || modeId === 'behaviorNuga';
+
+    let neisTab = findTabByService('neis');
+    let restoreView = () => {};
+
+    if (autoNavigate && modeId) {
+      const ready = await ensureNeisModeScreenReady({
+        mode: modeId,
+        subArea,
+        wantNuga: isNugaMode,
+        autoSearch: true,
+        keepOnNeis: false,
+      });
+      if (!ready.ok) return { ok: false, error: ready.error, students: [] };
+      neisTab = ready.neisTab;
+      restoreView = ready.restoreView;
+    } else if (!neisTab || neisTab.view.webContents.isDestroyed()) {
+      return { ok: false, error: '열려 있는 나이스 탭이 없습니다. 먼저 나이스에 로그인해 주세요.', students: [] };
+    }
+
+    try {
+      const modeMeta = NEIS_MODES.find((m) => m.id === modeId) || null;
+      let res = await readNeisRosterFromView(neisTab.view.webContents, {
+        mode: modeId,
+        columnHints: modeMeta ? modeMeta.columnHints : [],
+        fastCprOnly: Boolean(payload && payload.fastCprOnly),
+      });
+      // 안전망: 자동 이동 모드인데 아직 학생 명렬이 안 읽혔으면 [조회] 버튼을 한 번 더 누르고 2.2초 대기 후 재시도!
+      if (autoNavigate && !payload.fastCprOnly && (!res || !res.ok || !Array.isArray(res.students) || res.students.length === 0)) {
+        if (activeTabId !== neisTab.id) {
+          activeTabId = neisTab.id;
+          layoutActiveView();
+          broadcastState(true);
+          await new Promise((r) => setTimeout(r, 120));
+        }
+        const retrySearch = await clickNeisSearchButtonInView(neisTab.view.webContents);
+        if (retrySearch && retrySearch.ok) {
+          const waitRetry = Date.now();
+          while (Date.now() - waitRetry < 2400) {
+            await new Promise((r) => setTimeout(r, 300));
+            const p = await probeNeisCurrentScreenInView(neisTab.view.webContents);
+            if (p && p.hasStudentRows) break;
+          }
+          res = await readNeisRosterFromView(neisTab.view.webContents, {
+            mode: modeId,
+            columnHints: modeMeta ? modeMeta.columnHints : [],
+            fastCprOnly: false,
+          });
+        }
+      }
+      try {
+        const logPath = path.join(app.getPath('userData'), 'neis-roster-debug.log');
+        const hasUsefulDebug = Boolean(res.ok || (res.debug && res.debug.allGridDebug && res.debug.allGridDebug.length > 0));
+        if (hasUsefulDebug || !fs.existsSync(logPath)) {
+          fs.writeFileSync(
+            logPath,
+            JSON.stringify({
+              ts: new Date().toISOString(),
+              mode: modeId,
+              subArea,
+              ok: res.ok,
+              source: res.source || '',
+              count: Array.isArray(res.students) ? res.students.length : 0,
+              nonEmptyTextCount: Array.isArray(res.students) ? res.students.filter((s) => s && s.text).length : 0,
+              notice: res.notice || '',
+              debug: res.debug || null,
+            }, null, 2),
+            'utf8',
+          );
         }
       } catch {
         // ignore
       }
-    }, 1100);
+      return res;
+    } finally {
+      if (autoNavigate) restoreView();
+    }
+  });
 
+  ipcMain.handle('neisAuto:readActivityDates', async (_e, payload = {}) => {
+    const modeId = String((payload && payload.mode) || '');
+    const subArea = String((payload && payload.subArea) || 'auto');
+    const autoNavigate = Boolean(payload && payload.autoNavigate);
+
+    let neisTab = findTabByService('neis');
+    let restoreView = () => {};
+
+    if (autoNavigate && modeId) {
+      const ready = await ensureNeisModeScreenReady({
+        mode: modeId,
+        subArea,
+        wantNuga: true,
+        autoSearch: true,
+        keepOnNeis: false,
+      });
+      if (!ready.ok) return { ok: false, error: ready.error, dates: [] };
+      neisTab = ready.neisTab;
+      restoreView = ready.restoreView;
+    } else if (!neisTab || neisTab.view.webContents.isDestroyed()) {
+      return { ok: false, error: '열려 있는 나이스 탭이 없습니다. 먼저 나이스에 로그인해 주세요.', dates: [] };
+    }
+
+    try {
+      const res = await readNeisActivityDatesFromView(neisTab.view.webContents);
+      try {
+        const logPath = path.join(app.getPath('userData'), 'neis-dates-debug.log');
+        fs.writeFileSync(
+          logPath,
+          JSON.stringify({
+            ts: new Date().toISOString(),
+            mode: modeId,
+            subArea,
+            ok: res.ok,
+            source: res.source || '',
+            count: Array.isArray(res.dates) ? res.dates.length : 0,
+            sample: Array.isArray(res.dates) ? res.dates.slice(0, 5) : [],
+            debug: res.debug || null,
+          }, null, 2),
+          'utf8',
+        );
+      } catch {
+        // ignore
+      }
+      return res;
+    } finally {
+      if (autoNavigate) restoreView();
+    }
+  });
+
+  ipcMain.handle('neisAuto:selectActivityDate', async (_e, payload = {}) => {
+    const neisTab = findTabByService('neis');
+    if (!neisTab || neisTab.view.webContents.isDestroyed()) {
+      return { ok: false, reason: '열려 있는 나이스 탭이 없습니다.' };
+    }
+    const res = await selectNeisActivityDateInView(neisTab.view.webContents, payload);
+    return res;
+  });
+
+  ipcMain.handle('neisAuto:clickSubTab', async (_e, payload = {}) => {
+    const neisTab = findTabByService('neis');
+    if (!neisTab || neisTab.view.webContents.isDestroyed()) {
+      return { ok: false, reason: '열려 있는 나이스 탭이 없습니다.' };
+    }
+    return clickNeisSubTabInView(neisTab.view.webContents, payload.tabLabel || '누가기록');
+  });
+
+  ipcMain.handle('neisAuto:fillOne', async (_e, payload = {}) => {
+    const modeId = String(payload.mode || 'setuk');
+    const subArea = String(payload.subArea || 'auto');
+    const isNugaMode = modeId === 'creativeNuga' || modeId === 'behaviorNuga';
+    const ready = await ensureNeisModeScreenReady({
+      mode: modeId,
+      subArea,
+      wantNuga: isNugaMode,
+      autoSearch: true,
+      keepOnNeis: true,
+    });
+    if (!ready.ok) {
+      sendToast(ready.error || '나이스 화면을 열지 못했습니다.', 'warn');
+      return { ok: false, reason: ready.error };
+    }
+    const neisTab = ready.neisTab;
+    activeTabId = neisTab.id;
+    layoutActiveView();
+    broadcastState(true);
+    await new Promise((r) => setTimeout(r, 200));
+    if (payload.activityDate && (payload.activityDate.ymd || payload.activityDate.dateLabel)) {
+      await selectNeisActivityDateInView(neisTab.view.webContents, payload.activityDate);
+    }
+    const modeMeta = NEIS_MODES.find((m) => m.id === modeId) || NEIS_MODES[0];
+    const res = await fillSingleNeisStudentInView(neisTab.view.webContents, payload.student, {
+      mode: modeMeta.id,
+      fillStrategy: payload.fillStrategy || 'overwrite',
+      columnHints: modeMeta.columnHints,
+      delayMs: Number(payload.delayMs) || 320,
+    });
+    if (res.ok && res.status === 'filled') {
+      sendToast(`[나이스] '${payload.student.name}' 학생 내용을 입력했습니다. 확인 후 [저장]을 눌러 주세요.`, 'success');
+    } else if (res.status === 'skipped_non_empty') {
+      sendToast(`[나이스] '${payload.student.name}' 학생은 기존 내용이 있어 건너뛰었습니다.`, 'info');
+    } else {
+      sendToast(`[나이스] '${payload.student.name}' 입력 실패: ${res.reason || '화면 확인 필요'}`, 'warn');
+    }
+    return res;
+  });
+
+  ipcMain.handle('neisAuto:stopBatch', () => {
+    neisBatchCancelled = true;
     return { ok: true };
+  });
+
+  ipcMain.handle('neisAuto:runAudit', (_e, payload = {}) => {
+    const datasets = payload.datasets || (store.getNeisAutoState().datasets || {});
+    const creativeSubArea = payload.creativeSubArea || store.getNeisAutoState().creativeSubArea || 'auto';
+    const scopeMode = payload.scopeMode || 'all';
+    const report = runCrossAuditDatasets(datasets, { creativeSubArea, scopeMode });
+    return { ok: true, ...report };
+  });
+
+  ipcMain.handle('neisAuto:autoFixTypos', (_e, payload = {}) => {
+    const res = autoFixNeisTypos(payload.text || '', { mode: payload.mode || 'setuk' });
+    return { ok: true, ...res };
+  });
+
+  ipcMain.handle('neisAuto:exportAuditCsv', async (_e, payload = {}) => {
+    const safeName = String(payload.fileName || '생기부_종합점검_리포트')
+      .replace(/[\\/:*?"<>|]+/g, ' ')
+      .trim()
+      .slice(0, 50) || '생기부_종합점검_리포트';
+    const { canceled, filePath } = await dialog.showSaveDialog(mainWindow, {
+      title: '생기부 점검 리포트 CSV 저장',
+      defaultPath: `${safeName}.csv`,
+      filters: [{ name: 'Excel CSV 파일 (*.csv)', extensions: ['csv'] }],
+    });
+    if (canceled || !filePath) return { ok: false, canceled: true };
+    try {
+      const buf = buildAuditReportCsvBuffer(payload.items || []);
+      fs.writeFileSync(filePath, buf);
+      sendToast(`생기부 점검 리포트를 저장했습니다: ${path.basename(filePath)}`, 'success');
+      return { ok: true, filePath };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  });
+
+  ipcMain.handle('neisAuto:runBatch', async (event, payload = {}) => {
+    const students = Array.isArray(payload.students) ? payload.students : [];
+    const targets = students.filter((s) => s && String(s.name || '').trim() && String(s.text || '').trim());
+    if (targets.length === 0) {
+      return { ok: false, error: '입력할 학생 이름과 내용이 채워진 행이 없습니다.' };
+    }
+
+    const modeId = String(payload.mode || 'setuk');
+    const subArea = String(payload.subArea || 'auto');
+    const isNugaMode = modeId === 'creativeNuga' || modeId === 'behaviorNuga';
+    const ready = await ensureNeisModeScreenReady({
+      mode: modeId,
+      subArea,
+      wantNuga: isNugaMode,
+      autoSearch: true,
+      keepOnNeis: true,
+    });
+    if (!ready.ok) {
+      return { ok: false, error: ready.error };
+    }
+    const neisTab = ready.neisTab;
+
+    neisBatchCancelled = false;
+    activeTabId = neisTab.id;
+    layoutActiveView();
+    broadcastState(true);
+    await new Promise((r) => setTimeout(r, 250));
+    if (payload.activityDate && (payload.activityDate.ymd || payload.activityDate.dateLabel)) {
+      await selectNeisActivityDateInView(neisTab.view.webContents, payload.activityDate);
+    }
+
+    const modeMeta = NEIS_MODES.find((m) => m.id === modeId) || NEIS_MODES[0];
+    const summary = { ok: true, total: targets.length, filled: 0, skipped: 0, failed: 0, cancelled: false, details: [] };
+
+    for (let i = 0; i < targets.length; i++) {
+      if (neisBatchCancelled || neisTab.view.webContents.isDestroyed()) {
+        summary.cancelled = true;
+        break;
+      }
+      const st = targets[i];
+      const res = await fillSingleNeisStudentInView(neisTab.view.webContents, st, {
+        mode: modeMeta.id,
+        fillStrategy: payload.fillStrategy || 'overwrite',
+        columnHints: modeMeta.columnHints,
+        delayMs: Number(payload.delayMs) || 320,
+      });
+
+      if (res.ok && res.status === 'filled') summary.filled++;
+      else if (res.status === 'skipped_non_empty') summary.skipped++;
+      else summary.failed++;
+
+      summary.details.push({ no: st.no, name: st.name, ...res });
+      try {
+        if (!event.sender.isDestroyed()) {
+          event.sender.send('neisAuto:progress', {
+            current: i + 1,
+            total: targets.length,
+            student: { no: st.no, name: st.name },
+            status: res.status,
+            filled: summary.filled,
+            skipped: summary.skipped,
+            failed: summary.failed,
+          });
+        }
+      } catch {
+        // ignore
+      }
+    }
+
+    sendToast(
+      summary.cancelled
+        ? `나이스 자동 입력 중지됨 (완료 ${summary.filled}명 / 건너뜀 ${summary.skipped}명)`
+        : `나이스 자동 입력 완료! 입력 ${summary.filled}명 · 건너뜀 ${summary.skipped}명 · 미매칭 ${summary.failed}명 (내용 확인 후 [저장]을 눌러 주세요)`,
+      summary.filled > 0 ? 'success' : 'warn',
+    );
+    return summary;
   });
 }
 

@@ -759,6 +759,28 @@ async function sendTrustedClick(webContents, x, y) {
   }
 }
 
+async function sendTrustedDoubleClick(webContents, x, y) {
+  if (!webContents || webContents.isDestroyed()) return false;
+  const ix = Math.round(x);
+  const iy = Math.round(y);
+  if (ix < 0 || iy < 0) return false;
+  try {
+    webContents.focus();
+    webContents.sendInputEvent({ type: 'mouseMove', x: ix, y: iy });
+    await sleep(6);
+    webContents.sendInputEvent({ type: 'mouseDown', x: ix, y: iy, button: 'left', clickCount: 1 });
+    await sleep(10);
+    webContents.sendInputEvent({ type: 'mouseUp', x: ix, y: iy, button: 'left', clickCount: 1 });
+    await sleep(25);
+    webContents.sendInputEvent({ type: 'mouseDown', x: ix, y: iy, button: 'left', clickCount: 2 });
+    await sleep(10);
+    webContents.sendInputEvent({ type: 'mouseUp', x: ix, y: iy, button: 'left', clickCount: 2 });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * K-에듀파인 넥사크로 시스템 전환 콤보박스(cboJobList) 정보 및 좌표 조회
  */
@@ -1774,18 +1796,358 @@ async function isServiceUiReady(webContents, serviceKey) {
 }
 
 /**
- * K-에듀파인 기안/품의 화면의 제목·개요·본문 입력칸 자동 채우기 시도 (넥사크로 input/textarea 및 HTML 편집기 지원)
+ * K-에듀파인 공용서식 목록에서 선택한 표준/간이 서식(예: 표준서식(결재4인,협조4인))을 찾아
+ * 해당 프레임 내부에서 직접 DOM 클릭(+ 필요 시 더블클릭/신뢰 클릭)하여 기안창 열기
+ */
+async function selectEdufineFormInView(getWebContentsList, formName, options = {}) {
+  const { timeoutMs = 22000, isCancelled = () => false, hasNewEditorWindow = () => false } = options;
+  const cleanTarget = String(formName || '').trim();
+  if (!cleanTarget) return { matched: false, reason: 'empty' };
+
+  const buildScript = (actionMode) => `((cfg) => {
+    const norm = (s) => String(s || '').replace(/\\s+/g, '').replace(/[，,]/g, ',').toLowerCase();
+    const targetNorm = norm(cfg.targetName);
+
+    const isVis = (el) => {
+      if (!el || !el.getBoundingClientRect) return false;
+      const r = el.getBoundingClientRect();
+      if (r.width < 12 || r.height < 8) return false;
+      const st = window.getComputedStyle(el);
+      return st.display !== 'none' && st.visibility !== 'hidden' && st.opacity !== '0';
+    };
+
+    const toViewport = (el) => {
+      const r = el.getBoundingClientRect();
+      let vx = r.left + Math.min(r.width / 2, 90);
+      let vy = r.top + r.height / 2;
+      let sameOriginTop = true;
+      let win = window;
+      try {
+        while (win && win !== win.top) {
+          if (!win.frameElement) { sameOriginTop = false; break; }
+          const fr = win.frameElement.getBoundingClientRect();
+          vx += fr.left;
+          vy += fr.top;
+          win = win.parent;
+        }
+      } catch (e) {
+        sameOriginTop = false;
+      }
+      return { vx, vy, top: r.top, left: r.left, sameOriginTop };
+    };
+
+    const fireDomClick = (el, isDbl) => {
+      try { el.scrollIntoView({ block: 'center', inline: 'center' }); } catch (e) { /* ignore */ }
+      const target = el.closest('a, button, [onclick], [role="link"], .nexacontentsbox') || el;
+      const r = target.getBoundingClientRect();
+      const cx = r.left + Math.min(r.width / 2, 60);
+      const cy = r.top + r.height / 2;
+      const common = { bubbles: true, cancelable: true, view: window, clientX: cx, clientY: cy, button: 0, buttons: 1 };
+      const isNexa = Boolean(target.closest('[class*="nexa"], [id*="mainframe"]'));
+
+      try { target.focus(); } catch (e) { /* ignore */ }
+      if (typeof PointerEvent !== 'undefined') {
+        target.dispatchEvent(new PointerEvent('pointerover', { ...common, pointerId: 1, pointerType: 'mouse', isPrimary: true }));
+        target.dispatchEvent(new PointerEvent('pointerdown', { ...common, pointerId: 1, pointerType: 'mouse', isPrimary: true }));
+      }
+      target.dispatchEvent(new MouseEvent('mouseover', common));
+      target.dispatchEvent(new MouseEvent('mousedown', common));
+      if (typeof PointerEvent !== 'undefined') {
+        target.dispatchEvent(new PointerEvent('pointerup', { ...common, buttons: 0, pointerId: 1, pointerType: 'mouse', isPrimary: true }));
+      }
+      target.dispatchEvent(new MouseEvent('mouseup', { ...common, buttons: 0 }));
+
+      if (isDbl) {
+        target.dispatchEvent(new MouseEvent('click', { ...common, buttons: 0, detail: 1 }));
+        target.dispatchEvent(new MouseEvent('mousedown', { ...common, detail: 2 }));
+        target.dispatchEvent(new MouseEvent('mouseup', { ...common, buttons: 0, detail: 2 }));
+        target.dispatchEvent(new MouseEvent('click', { ...common, buttons: 0, detail: 2 }));
+        target.dispatchEvent(new MouseEvent('dblclick', { ...common, buttons: 0, detail: 2 }));
+      } else if (isNexa) {
+        target.dispatchEvent(new MouseEvent('click', { ...common, buttons: 0, detail: 1 }));
+      } else if (typeof target.click === 'function') {
+        target.click();
+      } else {
+        target.dispatchEvent(new MouseEvent('click', { ...common, buttons: 0, detail: 1 }));
+      }
+      return target;
+    };
+
+    const candidates = [];
+    const seen = new Set();
+
+    const addCandidate = (el, rawText) => {
+      if (!el || el.nodeType !== 1 || seen.has(el)) return;
+      if (el.tagName === 'SCRIPT' || el.tagName === 'STYLE' || el.tagName === 'OPTION' || el.tagName === 'SELECT') return;
+      if (el.closest('#__neis_remote_curtain__')) return;
+      const raw = String(rawText || '').replace(/\\s+/g, ' ').trim();
+      if (!raw || raw.length > 80) return;
+      const rn = norm(raw);
+      if (rn !== targetNorm && !rn.includes(targetNorm)) return;
+      if (!isVis(el)) return;
+      seen.add(el);
+
+      const pt = toViewport(el);
+      const exactBonus = rn === targetNorm ? 300 : 0;
+      const linkBonus = el.matches('a, button, [onclick], [role="link"], .nexacontentsbox')
+        ? 120
+        : (el.closest('a, button, [onclick], [role="link"]') ? 90 : 0);
+      const leafBonus = el.children.length === 0 ? 40 : (el.children.length <= 2 ? 20 : 0);
+      const cursorBonus = window.getComputedStyle(el).cursor === 'pointer' ? 35 : 0;
+      const cellBonus = el.matches('td, [role="gridcell"], .nexacontentsbox') ? 30 : 0;
+      candidates.push({
+        el,
+        raw,
+        vx: pt.vx,
+        vy: pt.vy,
+        sameOriginTop: pt.sameOriginTop,
+        score: exactBonus + linkBonus + leafBonus + cursorBonus + cellBonus,
+      });
+    };
+
+    // 1) 요소 텍스트 직접 탐색 (태그가 쪼개진 <a>/<td>/<span>/.nexacontentsbox 모두 탐지)
+    const nodes = document.querySelectorAll('a, td, span, div.nexacontentsbox, [role="gridcell"], [onclick], button, li, div');
+    const maxNodes = Math.min(nodes.length, 6000);
+    for (let i = 0; i < maxNodes; i++) {
+      const el = nodes[i];
+      if (el.children.length > 3) continue;
+      const txt = el.textContent || el.getAttribute('title') || '';
+      if (!txt || txt.length > 90) continue;
+      addCandidate(el, txt);
+    }
+
+    // 2) TreeWalker 보조 탐색
+    if (candidates.length === 0 && document.body && document.createTreeWalker) {
+      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      let node;
+      let walked = 0;
+      while ((node = walker.nextNode()) && walked < 25000) {
+        walked++;
+        const raw = (node.nodeValue || '').trim();
+        if (!raw || raw.length > 80) continue;
+        if (norm(raw).includes(targetNorm)) {
+          addCandidate(node.parentElement, raw);
+        }
+      }
+    }
+
+    if (candidates.length === 0) return null;
+    candidates.sort((a, b) => b.score - a.score || a.vy - b.vy);
+    const best = candidates[0];
+
+    if (cfg.actionMode === 'click' || cfg.actionMode === 'dblclick') {
+      const clickedEl = fireDomClick(best.el, cfg.actionMode === 'dblclick');
+      const pt = toViewport(clickedEl);
+      return {
+        raw: best.raw,
+        score: best.score,
+        vx: pt.vx,
+        vy: pt.vy,
+        sameOriginTop: pt.sameOriginTop,
+        clicked: true,
+      };
+    }
+
+    return {
+      raw: best.raw,
+      score: best.score,
+      vx: best.vx,
+      vy: best.vy,
+      sameOriginTop: best.sameOriginTop,
+    };
+  })(${JSON.stringify({ targetName: cleanTarget, actionMode })})`;
+
+  const getWcArray = () => {
+    const raw = typeof getWebContentsList === 'function' ? getWebContentsList() : getWebContentsList;
+    const arr = Array.isArray(raw) ? raw : [raw];
+    return arr.filter((wc) => wc && !wc.isDestroyed());
+  };
+
+  const startedAt = Date.now();
+  let bestHit = null;
+
+  while (Date.now() - startedAt < timeoutMs) {
+    if (isCancelled()) return { matched: false, cancelled: true };
+    const wcs = getWcArray();
+    const probeScript = buildScript('probe');
+    for (const wc of wcs) {
+      const frames = getFramesSafely(wc);
+      const settled = await Promise.all(
+        frames.map(async (frame) => {
+          const res = await execInFrameWithTimeout(frame, probeScript, 900);
+          return res ? { wc, frame, res } : null;
+        }),
+      );
+      const hits = settled.filter(Boolean).sort((a, b) => b.res.score - a.res.score);
+      if (hits.length > 0) {
+        bestHit = hits[0];
+        break;
+      }
+    }
+    if (bestHit) break;
+    await sleep(200);
+  }
+
+  if (!bestHit || bestHit.wc.isDestroyed() || bestHit.frame.isDestroyed()) {
+    return { matched: false, reason: 'not_found' };
+  }
+
+  // 정확히 1회만 클릭! (K-에듀파인 공용서식은 단일 클릭으로 기안창이 열리며, 중복 클릭 시 창이 여러 개 뜨는 문제 방지)
+  const clickRes = await execInFrameWithTimeout(bestHit.frame, buildScript('click'), 1000);
+  const pt = clickRes || bestHit.res;
+
+  return {
+    matched: true,
+    matchedText: (clickRes && clickRes.raw) || bestHit.res.raw,
+    clickedPoint: { vx: pt.vx, vy: pt.vy, sameOriginTop: pt.sameOriginTop },
+  };
+}
+
+/**
+ * K-에듀파인 기안작성 / 웹한글기안기(WebHWP) 로딩 완료 여부 탐지
+ */
+async function probeEdufineEditorInView(webContents) {
+  if (!webContents || webContents.isDestroyed()) {
+    return { ready: false, hasWebHwp: false, hasTitleInput: false, hasFields: false };
+  }
+  const frames = getFramesSafely(webContents);
+  if (frames.length === 0) {
+    return { ready: false, hasWebHwp: false, hasTitleInput: false, hasFields: false };
+  }
+
+  const probeScript = `(() => {
+    const findHwpCtrl = () => {
+      const names = ['HwpCtrl', 'pHwpCtrl', 'webHwpCtrl', 'hwpCtrl', 'oHwpCtrl', 'vHwpCtrl', 'hwp', 'editor'];
+      for (let i = 0; i < names.length; i++) {
+        try {
+          const obj = window[names[i]];
+          if (obj && (typeof obj.PutFieldText === 'function' || typeof obj.MoveToField === 'function')) return obj;
+        } catch (e) { /* ignore */ }
+      }
+      try {
+        const keys = Object.keys(window);
+        for (let i = 0; i < keys.length; i++) {
+          const obj = window[keys[i]];
+          if (obj && typeof obj === 'object' && obj !== window && (typeof obj.PutFieldText === 'function' || typeof obj.MoveToField === 'function')) {
+            return obj;
+          }
+        }
+      } catch (e) { /* ignore */ }
+      return null;
+    };
+
+    const ctrl = findHwpCtrl();
+    let hasFields = false;
+    if (ctrl) {
+      try {
+        const fl = typeof ctrl.GetFieldList === 'function' ? String(ctrl.GetFieldList(0, 0) || ctrl.GetFieldList() || '') : '';
+        if (fl.length > 0) hasFields = true;
+      } catch (e) { /* ignore */ }
+    }
+
+    const isVis = (el) => {
+      if (!el || !el.getBoundingClientRect) return false;
+      const r = el.getBoundingClientRect();
+      return r.width >= 80 && r.height >= 14;
+    };
+
+    let hasTitleInput = false;
+    const inputs = document.querySelectorAll('input[type="text"], input:not([type])');
+    for (let i = 0; i < Math.min(inputs.length, 180); i++) {
+      const el = inputs[i];
+      if (el.disabled || el.readOnly || !isVis(el)) continue;
+      const hint = (el.id || '') + ' ' + (el.name || '') + ' ' + (el.title || '') + ' ' + (el.placeholder || '');
+      if (/문서제목|기안제목|제목|title|sj|sbj|doc_sj|docsj/i.test(hint) && !/검색|search|find/i.test(hint)) {
+        hasTitleInput = true;
+        break;
+      }
+    }
+
+    const hasWebHwpCanvas = Boolean(
+      document.querySelector('canvas[id*="hwp" i], canvas[class*="hwp" i], [id*="webhwp" i] canvas, #document_view canvas, .hwp_canvas, canvas[width]'),
+    );
+    const hasWebHwpDom = Boolean(
+      ctrl
+      || /webhwp|hwpctrl|hancom/i.test(location.href || '')
+      || hasWebHwpCanvas
+      || document.querySelector('iframe[src*="webhwp" i], iframe[src*="hwp" i], [id*="webhwp" i]'),
+    );
+
+    return {
+      ready: Boolean(hasFields || (hasWebHwpCanvas && hasTitleInput)),
+      hasWebHwp: hasWebHwpDom,
+      hasWebHwpCanvas,
+      hasTitleInput,
+      hasFields,
+      url: location.href || '',
+    };
+  })()`;
+
+  const res = await Promise.all(frames.map((f) => execInFrameWithTimeout(f, probeScript, 800)));
+  const hasWebHwp = res.some((r) => r && r.hasWebHwp);
+  const hasWebHwpCanvas = res.some((r) => r && r.hasWebHwpCanvas);
+  const hasTitleInput = res.some((r) => r && r.hasTitleInput);
+  const hasFields = res.some((r) => r && r.hasFields);
+  return {
+    ready: Boolean(hasFields || (hasWebHwpCanvas && hasTitleInput)),
+    hasWebHwp,
+    hasWebHwpCanvas,
+    hasTitleInput,
+    hasFields,
+    frameUrls: res.filter(Boolean).map((r) => r.url).filter(Boolean),
+  };
+}
+
+async function waitForEdufineEditorReady(getEditorWc, timeoutMs = 18000, isCancelled = () => false) {
+  const t0 = Date.now();
+  let canvasSeenAt = 0;
+  let titleSeenAt = 0;
+
+  while (Date.now() - t0 < timeoutMs) {
+    if (isCancelled()) return { ready: false, cancelled: true };
+    const wc = typeof getEditorWc === 'function' ? getEditorWc() : getEditorWc;
+    if (wc && !wc.isDestroyed()) {
+      const p = await probeEdufineEditorInView(wc);
+      if (p.hasFields) {
+        await sleep(500);
+        return { ready: true, ...p };
+      }
+      if (p.hasWebHwpCanvas) {
+        if (!canvasSeenAt) canvasSeenAt = Date.now();
+        // 웹한글 캔버스가 뜬 뒤 문서 서식 렌더링 완료까지 1.8초 여유
+        if (Date.now() - canvasSeenAt >= 1800) {
+          return { ready: true, ...p };
+        }
+      }
+      if (p.hasTitleInput) {
+        if (!titleSeenAt) titleSeenAt = Date.now();
+        if (Date.now() - titleSeenAt >= 4500) {
+          return { ready: true, ...p };
+        }
+      }
+    }
+    await sleep(260);
+  }
+  return { ready: false, timeout: true };
+}
+
+/**
+ * K-에듀파인 기안/품의 화면의 제목·개요·본문 입력칸 및 웹한글기안기(WebHWP) 자동 채우기
  */
 async function fillEdufineFieldsInView(webContents, { target = 'draft', title = '', bodyText = '' } = {}) {
-  if (!webContents || webContents.isDestroyed()) return { filledTitle: false, filledBody: false };
+  if (!webContents || webContents.isDestroyed()) {
+    return { filledTitle: false, filledBody: false, movedToBody: false, diag: {} };
+  }
   const frames = getFramesSafely(webContents);
-  if (frames.length === 0) return { filledTitle: false, filledBody: false };
+  if (frames.length === 0) {
+    return { filledTitle: false, filledBody: false, movedToBody: false, diag: {} };
+  }
 
   const script = `((cfg) => {
     const isVis = (el) => {
       if (!el || !el.getBoundingClientRect) return false;
       const r = el.getBoundingClientRect();
-      if (r.width < 40 || r.height < 14) return false;
+      if (r.width < 36 || r.height < 12) return false;
       const st = window.getComputedStyle(el);
       return st.display !== 'none' && st.visibility !== 'hidden' && st.opacity !== '0';
     };
@@ -1799,6 +2161,8 @@ async function fillEdufineFieldsInView(webContents, { target = 'draft', title = 
         else el.value = val;
         el.dispatchEvent(new Event('input', { bubbles: true }));
         el.dispatchEvent(new Event('change', { bubbles: true }));
+        el.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: ' ' }));
+        el.blur();
         return true;
       } catch (e) {
         return false;
@@ -1807,24 +2171,143 @@ async function fillEdufineFieldsInView(webContents, { target = 'draft', title = 
 
     let filledTitle = false;
     let filledBody = false;
+    let movedToBody = false;
+    let hwpFound = false;
+    let hwpFields = '';
+    let titleInputId = '';
+    let canvasBodyPoint = null;
 
+    // 1) 웹한글기안기(WebHWP) JS 컨트롤러 전역 탐색 (변수명 제한 없이 PutFieldText/MoveToField 보유 객체 탐색)
+    const findHwpCtrl = () => {
+      const names = ['HwpCtrl', 'pHwpCtrl', 'webHwpCtrl', 'hwpCtrl', 'oHwpCtrl', 'vHwpCtrl', 'hwp', 'editor'];
+      for (let i = 0; i < names.length; i++) {
+        try {
+          const obj = window[names[i]];
+          if (obj && (typeof obj.PutFieldText === 'function' || typeof obj.MoveToField === 'function')) return obj;
+        } catch (e) { /* ignore */ }
+      }
+      try {
+        const keys = Object.keys(window);
+        for (let i = 0; i < keys.length; i++) {
+          const obj = window[keys[i]];
+          if (obj && typeof obj === 'object' && obj !== window && (typeof obj.PutFieldText === 'function' || typeof obj.MoveToField === 'function')) {
+            return obj;
+          }
+        }
+      } catch (e) { /* ignore */ }
+      return null;
+    };
+
+    const hwpCtrl = cfg.target === 'draft' ? findHwpCtrl() : null;
+    if (hwpCtrl) {
+      hwpFound = true;
+      let fieldListStr = '';
+      try {
+        fieldListStr = typeof hwpCtrl.GetFieldList === 'function'
+          ? String(hwpCtrl.GetFieldList(0, 0) || hwpCtrl.GetFieldList() || '')
+          : '';
+      } catch (e) { /* ignore */ }
+      hwpFields = fieldListStr.slice(0, 200);
+      const fieldNames = fieldListStr.split(/[\\u0002,\\n\\r]+/).map((s) => s.trim()).filter(Boolean);
+      const pickField = (candidates, fallback) => {
+        for (let i = 0; i < candidates.length; i++) {
+          const exact = fieldNames.find((fn) => fn.toLowerCase() === candidates[i].toLowerCase());
+          if (exact) return exact;
+        }
+        return fallback;
+      };
+
+      if (cfg.title && typeof hwpCtrl.PutFieldText === 'function') {
+        try {
+          const tField = pickField(['제목', '문서제목', 'docTitle', 'title'], '제목');
+          hwpCtrl.PutFieldText(tField, cfg.title);
+          if (typeof hwpCtrl.GetFieldText === 'function') {
+            const readBack = String(hwpCtrl.GetFieldText(tField) || '');
+            if (readBack.includes(cfg.title.slice(0, 6))) filledTitle = true;
+          } else {
+            filledTitle = true;
+          }
+        } catch (e) { /* ignore */ }
+      }
+
+      if (cfg.bodyText) {
+        const bField = pickField(['본문', '내용', 'body', 'content'], '본문');
+        const crlfBody = String(cfg.bodyText).replace(/\\r?\\n/g, '\\r\\n');
+        const firstToken = String(cfg.bodyText).trim().slice(0, 8);
+
+        if (typeof hwpCtrl.PutFieldText === 'function') {
+          try {
+            hwpCtrl.PutFieldText(bField, crlfBody);
+            if (typeof hwpCtrl.GetFieldText === 'function') {
+              const check = String(hwpCtrl.GetFieldText(bField) || '');
+              if (firstToken && check.includes(firstToken)) filledBody = true;
+            }
+          } catch (e) { /* ignore */ }
+        }
+
+        if (!filledBody && typeof hwpCtrl.MoveToField === 'function') {
+          try {
+            const moved = hwpCtrl.MoveToField(bField, true, true, false);
+            if (moved !== false) {
+              movedToBody = true;
+              if (hwpCtrl.HAction && hwpCtrl.HParameterSet && hwpCtrl.HParameterSet.HInsertText) {
+                const act = hwpCtrl.HAction;
+                const set = hwpCtrl.HParameterSet.HInsertText;
+                act.GetDefault('InsertText', set.HSet);
+                set.Text = crlfBody;
+                act.Execute('InsertText', set.HSet);
+                if (typeof hwpCtrl.GetFieldText === 'function') {
+                  const check2 = String(hwpCtrl.GetFieldText(bField) || '');
+                  if (firstToken && check2.includes(firstToken)) filledBody = true;
+                } else {
+                  filledBody = true;
+                }
+              }
+            }
+          } catch (e) { /* ignore */ }
+        }
+      }
+    }
+
+    // 품의 화면 채우기 시 배경에 남아 있는 공용서식/문서함 iframe 오입력 원천 차단
+    if (cfg.target === 'pumui' && /retrieveCmmnFormatList|doccrdEditor|websocketNexacro/i.test(location.href || '')) {
+      return { filledTitle: false, filledBody: false, movedToBody: false, hwpFound: false, hwpFields: '', titleInputId: '', canvasBodyPoint: null, url: location.href || '' };
+    }
+
+    // 2) 외곽 K-에듀파인 넥사크로/HTML 입력창 채우기 (팝업 창 상단/좌측 제목칸도 놓치지 않도록 좌표 제한 완화)
     const inputs = document.querySelectorAll('input[type="text"], input:not([type]), textarea');
     const titleHints = cfg.target === 'pumui'
-      ? /품의명|품의제목|건명|제목|title|sj|sbj|nm/i
-      : /문서제목|기안제목|제목|title|sj|sbj/i;
+      ? /품의명|품의제목|건명|제목|title|ttl|titl|sj|sbj|cnsul/i
+      : /문서제목|기안제목|제목|title|ttl|titl|sj|sbj|doc_sj|docsj|subject/i;
     const bodyHints = cfg.target === 'pumui'
-      ? /품의개요|개요|사유|비고|내용|rmk|cn|cont|desc|memo/i
+      ? /품의개요|개요|사유|비고|내용|rmk|cn|cont|desc|memo|sumry|outln/i
       : /본문|내용|cn|cont|body|editor/i;
-    const skipHints = /검색|search|find|cboJobList|combo|date|dt|cal|filter|page/i;
+    const skipHints = /검색|search|find|formatnm|cboJobList|combo|date|(?:^|[_.\-])dt(?:$|[_.\-0-9])|cal_|calendar|filter|pagination|pageno|수신|경유|발신|기안자|결재|협조|보존|공개|번호|상태|연도|일자/i;
+
+    const titleLabelRects = [];
+    try {
+      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      let tn;
+      let c = 0;
+      while ((tn = walker.nextNode()) && c < 12000) {
+        c++;
+        const tx = (tn.nodeValue || '').replace(/\\s+/g, '');
+        if (tx === '제목' || tx === '문서제목' || tx === '품의제목' || tx === '제목*' || tx === '*제목') {
+          const pe = tn.parentElement;
+          if (pe && isVis(pe)) titleLabelRects.push(pe.getBoundingClientRect());
+        }
+      }
+    } catch (e) { /* ignore */ }
 
     const titleCandidates = [];
     const bodyCandidates = [];
+    const visibleTextInputs = [];
 
-    for (let i = 0; i < Math.min(inputs.length, 250); i++) {
+    for (let i = 0; i < Math.min(inputs.length, 300); i++) {
       const el = inputs[i];
       if (el.disabled || el.readOnly || !isVis(el)) continue;
       const r = el.getBoundingClientRect();
-      if (r.top < 70 || r.left < 180) continue;
+      if (r.top < 4 || r.left < 10) continue;
       const hint = String(
         (el.id || '') + ' ' + (el.name || '') + ' ' + (el.placeholder || '') + ' '
         + (el.title || '') + ' ' + (el.getAttribute('aria-label') || '') + ' '
@@ -1832,27 +2315,118 @@ async function fillEdufineFieldsInView(webContents, { target = 'draft', title = 
       );
       if (skipHints.test(hint)) continue;
 
+      const nearTitleLabel = titleLabelRects.some((lr) =>
+        Math.abs((lr.top + lr.height / 2) - (r.top + r.height / 2)) <= 28
+        && r.left >= lr.right - 12
+        && r.left <= lr.right + 220,
+      );
+
       if (el.tagName === 'TEXTAREA') {
-        bodyCandidates.push({ el, score: (bodyHints.test(hint) ? 100 : 20) + r.height });
-      } else if (titleHints.test(hint) && r.width >= 160) {
-        titleCandidates.push({ el, score: 100 + r.width });
-      } else if (bodyHints.test(hint) && r.width >= 200) {
-        bodyCandidates.push({ el, score: 60 + r.width });
+        if (/ime|hwp/i.test((el.className || '') + ' ' + (el.id || ''))) continue;
+        bodyCandidates.push({ el, rect: r, score: (bodyHints.test(hint) ? 100 : 20) + r.height });
+      } else {
+        visibleTextInputs.push({ el, rect: r, hint, nearTitleLabel });
+        if ((titleHints.test(hint) || nearTitleLabel) && r.width >= 120) {
+          titleCandidates.push({ el, rect: r, score: (nearTitleLabel ? 260 : 120) + r.width });
+        } else if (bodyHints.test(hint) && r.width >= 200) {
+          bodyCandidates.push({ el, rect: r, score: 60 + r.width });
+        }
+      }
+    }
+
+    const toViewport = (el, offsetXRatio = 0.25, offsetYRatio = 0.5) => {
+      const r = el.getBoundingClientRect();
+      let vx = r.left + Math.min(r.width * offsetXRatio, 120);
+      let vy = r.top + r.height * offsetYRatio;
+      let win = window;
+      try {
+        while (win && win !== win.top && win.frameElement) {
+          const fr = win.frameElement.getBoundingClientRect();
+          vx += fr.left;
+          vy += fr.top;
+          win = win.parent;
+        }
+      } catch (e) { /* ignore */ }
+      return { vx, vy, w: Math.round(r.width), h: Math.round(r.height) };
+    };
+
+    let nexaTitleClickPoint = null;
+    let bodyClickPoint = null;
+
+    // 품의등록 등에서는 '* 개요'(textarea) 바로 위 같은 좌측선상에 있는 넓은 입력칸(또는 넥사크로 div.Edit)이 '* 제목' 칸!
+    if (bodyCandidates.length > 0) {
+      bodyCandidates.sort((a, b) => b.score - a.score);
+      const bodyEl = bodyCandidates[0].el;
+      const bodyRect = bodyCandidates[0].rect;
+      if (bodyRect) {
+        bodyClickPoint = toViewport(bodyEl, 0.2, 0.3);
+        for (let i = 0; i < visibleTextInputs.length; i++) {
+          const cand = visibleTextInputs[i];
+          const r = cand.rect;
+          const alignedLeft = Math.abs(r.left - bodyRect.left) <= 36;
+          const directlyAbove = r.bottom <= bodyRect.top + 10 && (bodyRect.top - r.bottom) <= 50;
+          if (alignedLeft && directlyAbove && r.width >= 180) {
+            titleCandidates.push({ el: cand.el, rect: r, score: 500 + r.width });
+          }
+        }
       }
     }
 
     if (cfg.title && titleCandidates.length > 0) {
       titleCandidates.sort((a, b) => b.score - a.score);
-      filledTitle = setInputVal(titleCandidates[0].el, cfg.title);
+      const chosen = titleCandidates[0].el;
+      nexaTitleClickPoint = toViewport(chosen, 0.25, 0.5);
+      if (setInputVal(chosen, cfg.title)) {
+        filledTitle = true;
+        titleInputId = chosen.id || chosen.name || 'input';
+      }
     }
 
-    if (cfg.bodyText) {
+    // 넥사크로 17 지연 Edit(<div class="Edit"> 등 클릭 전까지 <input>이 없는 구조) 탐지!
+    if (cfg.title && !filledTitle) {
+      const bodyRect = bodyCandidates.length > 0 ? bodyCandidates[0].rect : null;
+      const nexaDivs = document.querySelectorAll('div.Edit, [class*="Edit"], div[id*="edt" i], div[id*="sj" i], div[id*="ttl" i]');
+      const divCands = [];
+      for (let i = 0; i < Math.min(nexaDivs.length, 400); i++) {
+        const el = nexaDivs[i];
+        if (!isVis(el)) continue;
+        const r = el.getBoundingClientRect();
+        if (r.width < 160 || r.height < 16 || r.height > 48) continue;
+        const idStr = String(el.id || '');
+        if (/combo|cal|date|cbo|num|no$|stat|year/i.test(idStr)) continue;
+        let score = 0;
+        if (bodyRect) {
+          const alignedLeft = Math.abs(r.left - bodyRect.left) <= 42;
+          const directlyAbove = r.bottom <= bodyRect.top + 12 && (bodyRect.top - r.bottom) <= 58;
+          if (alignedLeft && directlyAbove) score += 600 + r.width;
+        }
+        const nearLbl = titleLabelRects.some((lr) =>
+          Math.abs((lr.top + lr.height / 2) - (r.top + r.height / 2)) <= 24
+          && r.left >= lr.right - 12
+          && r.left <= lr.right + 220,
+        );
+        if (nearLbl) score += 450 + r.width;
+        if (score > 0) divCands.push({ el, score });
+      }
+      if (divCands.length > 0) {
+        divCands.sort((a, b) => b.score - a.score);
+        nexaTitleClickPoint = toViewport(divCands[0].el, 0.25, 0.5);
+        titleInputId = divCands[0].el.id || 'nexa-edit-div';
+      } else if (bodyRect && bodyRect.top > 40) {
+        // 최후 기하 보강: '* 개요' textarea 바로 위 행(y = bodyRect.top - 18)이 '* 제목' 입력칸
+        const bp = toViewport(bodyCandidates[0].el, 0.15, 0);
+        nexaTitleClickPoint = { vx: bp.vx, vy: bp.vy - 18, w: Math.round(bodyRect.width), h: 24, geometric: true };
+        titleInputId = 'geometric-above-body';
+      }
+    }
+
+    if (cfg.bodyText && !filledBody) {
       if (bodyCandidates.length > 0) {
         bodyCandidates.sort((a, b) => b.score - a.score);
         filledBody = setInputVal(bodyCandidates[0].el, cfg.bodyText);
-      } else {
+      } else if (!hwpCtrl) {
         const editable = document.querySelector('[contenteditable="true"]');
-        if (editable && isVis(editable)) {
+        if (editable && isVis(editable) && !/webhwp|hwp/i.test(location.href || '')) {
           try {
             editable.focus();
             editable.innerText = cfg.bodyText;
@@ -1863,14 +2437,1075 @@ async function fillEdufineFieldsInView(webContents, { target = 'draft', title = 
       }
     }
 
-    return { filledTitle, filledBody };
+    // 3) 웹한글기안기 캔버스 좌표 탐지 (HwpCtrl이 비공개 스코프일 때 본문 영역 클릭+붙여넣기용)
+    if (cfg.target === 'draft' && !filledBody && !movedToBody) {
+      const canvases = Array.from(document.querySelectorAll('canvas')).filter((cv) => {
+        const r = cv.getBoundingClientRect();
+        return r.width >= 350 && r.height >= 260;
+      });
+      if (canvases.length > 0) {
+        canvases.sort((a, b) => (b.getBoundingClientRect().width * b.getBoundingClientRect().height) - (a.getBoundingClientRect().width * a.getBoundingClientRect().height));
+        const cv = canvases[0];
+        const r = cv.getBoundingClientRect();
+        let vx = r.left + r.width * 0.42;
+        let vy = r.top + r.height * 0.50;
+        let ok = true;
+        let win = window;
+        try {
+          while (win && win !== win.top) {
+            if (!win.frameElement) { ok = false; break; }
+            const fr = win.frameElement.getBoundingClientRect();
+            vx += fr.left;
+            vy += fr.top;
+            win = win.parent;
+          }
+        } catch (e) { ok = false; }
+        if (ok) canvasBodyPoint = { vx, vy, w: r.width, h: r.height };
+      }
+    }
+
+    return {
+      filledTitle,
+      filledBody,
+      movedToBody,
+      hwpFound,
+      hwpFields,
+      titleInputId,
+      nexaTitleClickPoint,
+      bodyClickPoint,
+      canvasBodyPoint,
+      visibleInputSample: visibleTextInputs.slice(0, 12).map((v) => ({
+        id: v.el.id || v.el.name || '',
+        w: Math.round(v.rect.width),
+        top: Math.round(v.rect.top),
+        left: Math.round(v.rect.left),
+      })),
+      url: location.href || '',
+    };
   })(${JSON.stringify({ target, title, bodyText })})`;
 
-  const results = await Promise.all(frames.map((f) => execInFrameWithTimeout(f, script, 1000)));
+  const results = await Promise.all(frames.map((f) => execInFrameWithTimeout(f, script, 1600)));
+  const validRes = results.filter(Boolean);
+  let filledTitle = validRes.some((r) => r.filledTitle);
+  let filledBody = validRes.some((r) => r.filledBody);
+  const movedToBody = validRes.some((r) => r.movedToBody);
+  const canvasPt = (validRes.find((r) => r.canvasBodyPoint) || {}).canvasBodyPoint || null;
+  const nexaTitlePt = (validRes.find((r) => r.nexaTitleClickPoint) || {}).nexaTitleClickPoint || null;
+  const bodyPt = (validRes.find((r) => r.bodyClickPoint) || {}).bodyClickPoint || null;
+
+  // 넥사크로 지연 Edit('* 제목'): 클릭해서 <input>을 활성화한 뒤 네이티브 insertText로 입력 → 바이트 수·데이터셋 100% 반영!
+  if (title && !filledTitle && nexaTitlePt && !webContents.isDestroyed()) {
+    try {
+      await sendTrustedClick(webContents, nexaTitlePt.vx, nexaTitlePt.vy);
+      await sleep(140);
+      webContents.selectAll();
+      await sleep(30);
+      await webContents.insertText(title);
+      await sleep(80);
+      filledTitle = true;
+      // 넥사크로 Edit의 onchanged/Dataset 확정을 위해 개요 영역(또는 살짝 바깥)으로 포커스 이동
+      if (bodyPt) {
+        await sendTrustedClick(webContents, bodyPt.vx, bodyPt.vy);
+        await sleep(60);
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  // 방법 1-C: 웹한글 '본문' 누름틀로 커서 이동 성공 시 네이티브 Ctrl+V 붙여넣기
+  if (!filledBody && movedToBody && !webContents.isDestroyed()) {
+    try {
+      webContents.focus();
+      await sleep(100);
+      webContents.paste();
+      filledBody = true;
+    } catch {
+      // ignore
+    }
+  }
+
+  // 방법 3: HwpCtrl이 비공개 모듈 스코프라 JS 접근이 불가하지만 웹한글 캔버스가 화면에 뜬 경우 → 본문 영역 클릭 후 네이티브 붙여넣기
+  if (!filledBody && canvasPt && target === 'draft' && !webContents.isDestroyed()) {
+    try {
+      await sendTrustedClick(webContents, canvasPt.vx, canvasPt.vy);
+      await sleep(180);
+      webContents.paste();
+      filledBody = true;
+    } catch {
+      // ignore
+    }
+  }
+
   return {
-    filledTitle: results.some((r) => r && r.filledTitle),
-    filledBody: results.some((r) => r && r.filledBody),
+    filledTitle,
+    filledBody,
+    movedToBody,
+    usedCanvasPaste: Boolean(!movedToBody && canvasPt && filledBody),
+    diag: {
+      frameCount: frames.length,
+      hwpFound: validRes.some((r) => r.hwpFound),
+      hwpFields: (validRes.find((r) => r.hwpFields) || {}).hwpFields || '',
+      titleInputId: (validRes.find((r) => r.titleInputId) || {}).titleInputId || '',
+      hasCanvasPt: Boolean(canvasPt),
+      visibleInputSample: validRes.flatMap((r) => r.visibleInputSample || []).slice(0, 12),
+      urls: validRes.map((r) => r.url).filter(Boolean).slice(0, 6),
+    },
   };
+}
+
+/**
+ * K-에듀파인 학교회계 품의등록: 넥사크로 예산내역 선택 여부 확인 및 품목내역 자동 입력
+ * - 넥사크로 Grid의 head 텍스트(* 내용/규격/수량/단위/예상단가/* 예상금액)와 body bind 컬럼명을 런타임에 자동 매핑
+ * - K-에듀파인 내부 로직(예산 FK 연결, 순번, 행상태)을 100% 유지하기 위해 실제 [행추가 +] 버튼을 클릭한 뒤 Dataset 컬럼에 값 주입
+ */
+async function probePumuiGridStateInView(webContents) {
+  if (!webContents || webContents.isDestroyed()) {
+    return { ready: false, hasBudgetRow: false, itemRowCount: 0, hasAddBtn: false };
+  }
+  const frames = getFramesSafely(webContents);
+  if (frames.length === 0) {
+    return { ready: false, hasBudgetRow: false, itemRowCount: 0, hasAddBtn: false };
+  }
+
+  const script = `(() => {
+    const collectGrids = () => {
+      const grids = [];
+      const visited = new Set();
+      const walk = (obj, depth) => {
+        if (!obj || depth > 24 || visited.has(obj)) return;
+        if (typeof obj !== 'object') return;
+        visited.add(obj);
+        try {
+          if (typeof obj.getCellCount === 'function' && typeof obj.getCellProperty === 'function' && typeof obj.getBindDataset === 'function') {
+            grids.push(obj);
+            return;
+          }
+          if (obj.components && typeof obj.components.length === 'number') {
+            for (let i = 0; i < obj.components.length; i++) walk(obj.components[i], depth + 1);
+          }
+          if (obj.all && typeof obj.all.length === 'number') {
+            for (let i = 0; i < Math.min(obj.all.length, 200); i++) walk(obj.all[i], depth + 1);
+          }
+          if (obj.form) walk(obj.form, depth + 1);
+          if (obj.frames && typeof obj.frames.length === 'number') {
+            for (let i = 0; i < obj.frames.length; i++) walk(obj.frames[i], depth + 1);
+          }
+          if (obj.tabpages && typeof obj.tabpages.length === 'number') {
+            for (let i = 0; i < obj.tabpages.length; i++) walk(obj.tabpages[i], depth + 1);
+          }
+        } catch (e) { /* ignore */ }
+      };
+      try {
+        const app = window.nexacro && typeof window.nexacro.getApplication === 'function'
+          ? window.nexacro.getApplication()
+          : (window.application || null);
+        if (app) {
+          walk(app.mainframe || app, 0);
+          // DOM ID 경로로 보이는 Grid도 직접 보강 수집
+          const domGrids = document.querySelectorAll('div.Grid[id^="mainframe."]');
+          for (let i = 0; i < domGrids.length; i++) {
+            const parts = domGrids[i].id.split(':')[0].split('.');
+            let cur = app;
+            for (let p = 0; p < parts.length && cur; p++) cur = cur[parts[p]];
+            if (cur && typeof cur.getCellCount === 'function' && !visited.has(cur)) {
+              visited.add(cur);
+              grids.push(cur);
+            }
+          }
+        }
+      } catch (e) { /* ignore */ }
+      return grids;
+    };
+
+    const getGridHeaders = (g) => {
+      const heads = [];
+      try {
+        const cnt = g.getCellCount('head') || 0;
+        for (let i = 0; i < cnt; i++) {
+          heads.push(String(g.getCellProperty('head', i, 'text') || '').replace(/\\s+/g, ' ').trim());
+        }
+      } catch (e) { /* ignore */ }
+      return heads;
+    };
+
+    const isVisibleGrid = (g) => {
+      try {
+        if (g.visible === false) return false;
+        const elem = g._control_element && g._control_element.handle;
+        if (elem && elem.getBoundingClientRect) {
+          const r = elem.getBoundingClientRect();
+          return r.width > 100 && r.height > 40;
+        }
+        return true;
+      } catch (e) { return true; }
+    };
+
+    const popupGridSet = new Set();
+    try {
+      const app = window.nexacro && typeof window.nexacro.getApplication === 'function'
+        ? window.nexacro.getApplication()
+        : (window.application || null);
+      const pfs = (window.nexacro && typeof window.nexacro.getPopupFrames === 'function')
+        ? (window.nexacro.getPopupFrames(app && app.mainframe) || window.nexacro.getPopupFrames() || [])
+        : [];
+      const markPop = (o, d) => {
+        if (!o || d > 16 || typeof o !== 'object' || popupGridSet.has(o)) return;
+        popupGridSet.add(o);
+        try {
+          if (o.form) markPop(o.form, d + 1);
+          if (o.components && typeof o.components.length === 'number') {
+            for (let i = 0; i < o.components.length; i++) markPop(o.components[i], d + 1);
+          }
+          if (o.all && typeof o.all.length === 'number') {
+            for (let i = 0; i < Math.min(o.all.length, 150); i++) markPop(o.all[i], d + 1);
+          }
+        } catch (e) { /* ignore */ }
+      };
+      for (let i = 0; i < pfs.length; i++) markPop(pfs[i], 0);
+    } catch (e) { /* ignore */ }
+
+    const grids = collectGrids().filter((g) => isVisibleGrid(g) && !popupGridSet.has(g));
+    let budgetRowCount = 0;
+    let itemRowCount = 0;
+    let foundBudgetGrid = false;
+    let foundItemGrid = false;
+
+    for (let i = 0; i < grids.length; i++) {
+      const g = grids[i];
+      const hStr = getGridHeaders(g).join('|');
+      const ds = (() => { try { return g.getBindDataset(); } catch (e) { return null; } })();
+      const rc = ds && typeof ds.getRowCount === 'function' ? ds.getRowCount() : 0;
+      if (/세부사업/.test(hStr) && /원가통계비목|예산잔액/.test(hStr) && !/부서/.test(hStr)) {
+        foundBudgetGrid = true;
+        if (rc > budgetRowCount) budgetRowCount = rc;
+      } else if (/규격/.test(hStr) && /예상단가/.test(hStr) && /예상금액/.test(hStr)) {
+        foundItemGrid = true;
+        itemRowCount = rc;
+      }
+    }
+
+    // 모달 팝업(예산선택 등)이 열려 있는지 체크 (넥사크로 17 getPopupFrames 우선)
+    let modalOpen = false;
+    try {
+      const app = window.nexacro && typeof window.nexacro.getApplication === 'function'
+        ? window.nexacro.getApplication()
+        : (window.application || null);
+      if (window.nexacro && typeof window.nexacro.getPopupFrames === 'function') {
+        const pf = window.nexacro.getPopupFrames(app && app.mainframe) || window.nexacro.getPopupFrames();
+        if (pf && pf.length > 0) modalOpen = true;
+      }
+    } catch (e) { /* ignore */ }
+
+    return {
+      foundBudgetGrid,
+      foundItemGrid,
+      budgetRowCount,
+      itemRowCount,
+      modalOpen,
+    };
+  })()`;
+
+  const res = await Promise.all(frames.map((f) => execInFrameWithTimeout(f, script, 1200)));
+  const hit = res.find((r) => r && (r.foundBudgetGrid || r.foundItemGrid));
+  if (!hit) return { ready: false, hasBudgetRow: false, itemRowCount: 0, modalOpen: false };
+  return {
+    ready: Boolean(hit.foundItemGrid),
+    hasBudgetRow: hit.budgetRowCount > 0,
+    budgetRowCount: hit.budgetRowCount,
+    itemRowCount: hit.itemRowCount,
+    modalOpen: Boolean(hit.modalOpen),
+  };
+}
+
+async function fillPumuiItemsInView(webContents, items = []) {
+  const cleanItems = (Array.isArray(items) ? items : [])
+    .filter((it) => it && String(it.name || '').trim())
+    .map((it) => {
+      const qty = Math.max(1, Number(it.qty) || 1);
+      const unitPrice = Math.max(0, Math.round(Number(it.unitPrice) || 0));
+      return {
+        name: String(it.name || '').trim(),
+        spec: String(it.spec || '').trim(),
+        qty,
+        unit: String(it.unit || '개').trim(),
+        unitPrice,
+        amount: Math.round(qty * unitPrice),
+        note: String(it.note || '').trim(),
+      };
+    });
+
+  if (cleanItems.length === 0 || !webContents || webContents.isDestroyed()) {
+    return { ok: false, filledCount: 0, reason: 'no_items' };
+  }
+
+  const frames = getFramesSafely(webContents);
+  if (frames.length === 0) return { ok: false, filledCount: 0, reason: 'no_frames' };
+
+  const script = `((items) => {
+    const collectAll = () => {
+      const grids = [];
+      const buttons = [];
+      const visited = new Set();
+      const walk = (obj, depth) => {
+        if (!obj || depth > 24 || visited.has(obj)) return;
+        if (typeof obj !== 'object') return;
+        visited.add(obj);
+        try {
+          if (typeof obj.getCellCount === 'function' && typeof obj.getCellProperty === 'function' && typeof obj.getBindDataset === 'function') {
+            grids.push(obj);
+            return;
+          }
+          if (obj._type_name === 'Button' || (typeof obj.click === 'function' && typeof obj.text === 'string' && obj.id)) {
+            buttons.push(obj);
+          }
+          if (obj.components && typeof obj.components.length === 'number') {
+            for (let i = 0; i < obj.components.length; i++) walk(obj.components[i], depth + 1);
+          }
+          if (obj.all && typeof obj.all.length === 'number') {
+            for (let i = 0; i < Math.min(obj.all.length, 200); i++) walk(obj.all[i], depth + 1);
+          }
+          if (obj.form) walk(obj.form, depth + 1);
+          if (obj.frames && typeof obj.frames.length === 'number') {
+            for (let i = 0; i < obj.frames.length; i++) walk(obj.frames[i], depth + 1);
+          }
+          if (obj.tabpages && typeof obj.tabpages.length === 'number') {
+            for (let i = 0; i < obj.tabpages.length; i++) walk(obj.tabpages[i], depth + 1);
+          }
+        } catch (e) { /* ignore */ }
+      };
+      try {
+        const app = window.nexacro && typeof window.nexacro.getApplication === 'function'
+          ? window.nexacro.getApplication()
+          : (window.application || null);
+        if (app) {
+          walk(app.mainframe || app, 0);
+          const domGrids = document.querySelectorAll('div.Grid[id^="mainframe."]');
+          for (let i = 0; i < domGrids.length; i++) {
+            const parts = domGrids[i].id.split(':')[0].split('.');
+            let cur = app;
+            for (let p = 0; p < parts.length && cur; p++) cur = cur[parts[p]];
+            if (cur && typeof cur.getCellCount === 'function' && !visited.has(cur)) {
+              visited.add(cur);
+              grids.push(cur);
+            }
+          }
+        }
+      } catch (e) { /* ignore */ }
+      return { grids, buttons };
+    };
+
+    const getElemRect = (comp) => {
+      try {
+        const h = comp && comp._control_element && comp._control_element.handle;
+        return h && h.getBoundingClientRect ? h.getBoundingClientRect() : null;
+      } catch (e) { return null; }
+    };
+
+    const { grids, buttons } = collectAll();
+    let itemGrid = null;
+    let colMap = {};
+
+    for (let i = 0; i < grids.length; i++) {
+      const g = grids[i];
+      if (g.visible === false) continue;
+      const r = getElemRect(g);
+      if (r && (r.width < 120 || r.height < 40)) continue;
+      let cnt = 0;
+      try { cnt = g.getCellCount('head') || 0; } catch (e) { continue; }
+      const heads = [];
+      for (let c = 0; c < cnt; c++) {
+        heads.push(String(g.getCellProperty('head', c, 'text') || '').replace(/\\s+/g, '').trim());
+      }
+      const joined = heads.join('|');
+      if (!(/규격/.test(joined) && /예상단가/.test(joined) && /예상금액/.test(joined))) continue;
+
+      itemGrid = g;
+      const bodyCnt = g.getCellCount('body') || 0;
+      for (let c = 0; c < Math.min(cnt, bodyCnt); c++) {
+        const hTxt = heads[c];
+        const bTxt = String(g.getCellProperty('body', c, 'text') || '');
+        const m = bTxt.match(/^bind:(.+)$/i);
+        if (!m) continue;
+        const colId = m[1].trim();
+        if (/내용|품명|품목/.test(hTxt)) colMap.name = colId;
+        else if (/규격/.test(hTxt)) colMap.spec = colId;
+        else if (/수량/.test(hTxt)) colMap.qty = colId;
+        else if (/단위/.test(hTxt)) {
+          colMap.unit = colId;
+          try {
+            const cdsName = String(g.getCellProperty('body', c, 'combodataset') || '').trim();
+            const cCodeCol = String(g.getCellProperty('body', c, 'combocodecol') || '').trim();
+            const cDataCol = String(g.getCellProperty('body', c, 'combodatacol') || '').trim();
+            if (cdsName && cCodeCol && cDataCol) {
+              colMap.unitCombo = { dsName: cdsName, codeCol: cCodeCol, dataCol: cDataCol };
+            }
+          } catch (e) { /* ignore */ }
+        }
+        else if (/예상단가|단가/.test(hTxt)) colMap.unitPrice = colId;
+        else if (/예상금액|금액/.test(hTxt)) colMap.amount = colId;
+      }
+      break;
+    }
+
+    if (!itemGrid) return { ok: false, reason: 'item_grid_not_found' };
+    const ds = itemGrid.getBindDataset();
+    if (!ds) return { ok: false, reason: 'dataset_not_found' };
+
+    // 단위 콤보(thngUnitSeCd 등) 라벨("권", "개", "박스") → 실제 넥사크로 코드값 자동 조회
+    const resolveUnitCode = (label) => {
+      const want = String(label || '').trim();
+      if (!want || !colMap.unitCombo) return want;
+      try {
+        const { dsName, codeCol, dataCol } = colMap.unitCombo;
+        let form = itemGrid.parent;
+        let unitDs = null;
+        for (let up = 0; up < 6 && form && !unitDs; up++) {
+          if (form[dsName]) unitDs = form[dsName];
+          else if (form.objects && form.objects[dsName]) unitDs = form.objects[dsName];
+          form = form.parent;
+        }
+        if (unitDs && typeof unitDs.getRowCount === 'function') {
+          const rc = unitDs.getRowCount();
+          for (let r = 0; r < rc; r++) {
+            const dVal = String(unitDs.getColumn(r, dataCol) || '').trim();
+            if (dVal === want) return String(unitDs.getColumn(r, codeCol) || want);
+          }
+          for (let r = 0; r < rc; r++) {
+            const dVal = String(unitDs.getColumn(r, dataCol) || '').trim();
+            if (dVal && (dVal.includes(want) || want.includes(dVal))) return String(unitDs.getColumn(r, codeCol) || want);
+          }
+        }
+      } catch (e) { /* ignore */ }
+      return want;
+    };
+
+    // 품목내역 바로 위의 [행추가 +] 버튼 찾기 (DOM + Nexacro Button 모두 탐색)
+    const gridRect = getElemRect(itemGrid);
+    let addBtnEl = null;
+    const domBtns = document.querySelectorAll('div.Button, button, .nexacontentsbox');
+    const btnCands = [];
+    for (let i = 0; i < Math.min(domBtns.length, 3000); i++) {
+      const el = domBtns[i];
+      const txt = (el.textContent || '').replace(/\\s+/g, '');
+      if (txt !== '행추가' && txt !== '행추가+') continue;
+      const r = el.getBoundingClientRect();
+      if (r.width < 20 || r.height < 12) continue;
+      const st = window.getComputedStyle(el);
+      if (st.display === 'none' || st.visibility === 'hidden') continue;
+      let dist = 9999;
+      if (gridRect) {
+        dist = Math.abs(r.bottom - gridRect.top);
+      }
+      btnCands.push({ el: el.closest('div.Button, button') || el, dist, top: r.top });
+    }
+    if (btnCands.length > 0) {
+      btnCands.sort((a, b) => a.dist - b.dist || b.top - a.top);
+      addBtnEl = btnCands[0].el;
+    }
+
+    // Nexacro Button 컴포넌트 객체에서 직접 onclick 호출 또는 DOM 클릭으로 안전하게 행 추가
+    let addBtnComp = null;
+    for (let i = 0; i < buttons.length; i++) {
+      const b = buttons[i];
+      const t = String(b.text || '').replace(/\\s+/g, '');
+      if (t !== '행추가' && t !== '행추가+') continue;
+      const br = getElemRect(b);
+      if (gridRect && br && Math.abs(br.bottom - gridRect.top) < 120) {
+        addBtnComp = b;
+        break;
+      }
+      if (!addBtnComp) addBtnComp = b;
+    }
+
+    const triggerAddRow = () => {
+      const before = ds.getRowCount();
+      if (addBtnComp && typeof addBtnComp.click === 'function') {
+        try { addBtnComp.click(); } catch (e) { /* ignore */ }
+      }
+      if (ds.getRowCount() === before && addBtnEl) {
+        const r = addBtnEl.getBoundingClientRect();
+        const common = { bubbles: true, cancelable: true, view: window, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, button: 0, buttons: 1 };
+        addBtnEl.dispatchEvent(new MouseEvent('mousedown', common));
+        addBtnEl.dispatchEvent(new MouseEvent('mouseup', { ...common, buttons: 0 }));
+        addBtnEl.dispatchEvent(new MouseEvent('click', { ...common, buttons: 0 }));
+      }
+      return ds.getRowCount() > before;
+    };
+
+    const startRowCount = ds.getRowCount();
+    let filledCount = 0;
+    const errors = [];
+
+    for (let idx = 0; idx < items.length; idx++) {
+      const it = items[idx];
+      let rowIdx = -1;
+      if (idx === 0 && startRowCount === 1 && colMap.name && !String(ds.getColumn(0, colMap.name) || '').trim()) {
+        rowIdx = 0;
+      } else {
+        const added = triggerAddRow();
+        if (!added) {
+          errors.push('add_row_failed_' + idx);
+          break;
+        }
+        rowIdx = ds.getRowCount() - 1;
+      }
+
+      try {
+        ds.set_rowposition(rowIdx);
+        if (colMap.name) ds.setColumn(rowIdx, colMap.name, it.name);
+        if (colMap.spec && it.spec) ds.setColumn(rowIdx, colMap.spec, it.spec);
+        if (colMap.qty) ds.setColumn(rowIdx, colMap.qty, it.qty);
+        if (colMap.unit && it.unit) ds.setColumn(rowIdx, colMap.unit, resolveUnitCode(it.unit));
+        if (colMap.unitPrice) ds.setColumn(rowIdx, colMap.unitPrice, it.unitPrice);
+        if (colMap.amount) ds.setColumn(rowIdx, colMap.amount, it.amount);
+        filledCount++;
+      } catch (e) {
+        errors.push(e.message || 'set_col_error');
+      }
+    }
+
+    return {
+      ok: filledCount > 0,
+      filledCount,
+      totalItems: items.length,
+      colMap,
+      rowCountAfter: ds.getRowCount(),
+      errors,
+    };
+  })(${JSON.stringify(cleanItems)})`;
+
+  // 반드시 순차 실행 후 첫 성공 프레임에서 즉시 반환 (main.do 복수 프레임 중복 입력 원천 차단!)
+  let fallbackRes = null;
+  for (const f of frames) {
+    const r = await execInFrameWithTimeout(f, script, 3000);
+    if (r && r.ok) return r;
+    if (r && r.colMap) fallbackRes = r;
+  }
+  return fallbackRes || { ok: false, filledCount: 0, reason: 'no_result' };
+}
+
+function computePumuiDatePair(rawDateStr) {
+  const digits = String(rawDateStr || '').replace(/[^\d]/g, '');
+  if (digits.length < 8) return null;
+  const y = parseInt(digits.slice(0, 4), 10);
+  const m = parseInt(digits.slice(4, 6), 10);
+  const d = parseInt(digits.slice(6, 8), 10);
+  if (!y || m < 1 || m > 12 || d < 1 || d > 31) return null;
+
+  const pad2 = (n) => String(n).padStart(2, '0');
+  const reqYmd = `${y}${pad2(m)}${pad2(d)}`;
+
+  // +1개월 계산 (예: 1월 31일 + 1달 → 2월 28일/29일 안전 보정)
+  const targetYear = m === 12 ? y + 1 : y;
+  const targetMonth = m === 12 ? 1 : m + 1;
+  const lastDayOfTargetMonth = new Date(targetYear, targetMonth, 0).getDate();
+  const targetDay = Math.min(d, lastDayOfTargetMonth);
+  const endYmd = `${targetYear}${pad2(targetMonth)}${pad2(targetDay)}`;
+
+  return {
+    reqYmd,
+    endYmd,
+    reqDash: `${y}-${pad2(m)}-${pad2(d)}`,
+    endDash: `${targetYear}-${pad2(targetMonth)}-${pad2(targetDay)}`,
+  };
+}
+
+/**
+ * K-에듀파인 품의등록: '* 요구일자'(집행기한) 및 '* 완료요구일자'(+1개월) 넥사크로 Calendar 자동 입력
+ */
+async function fillPumuiDatesInView(webContents, dueDateStr) {
+  const pair = computePumuiDatePair(dueDateStr);
+  if (!pair || !webContents || webContents.isDestroyed()) {
+    return { ok: false, filledReqDate: false, filledEndDate: false };
+  }
+  const frames = getFramesSafely(webContents);
+  if (frames.length === 0) return { ok: false, filledReqDate: false, filledEndDate: false };
+
+  const script = `((pair) => {
+    const isVis = (el) => {
+      if (!el || !el.getBoundingClientRect) return false;
+      const r = el.getBoundingClientRect();
+      if (r.width < 20 || r.height < 12) return false;
+      const st = window.getComputedStyle(el);
+      return st.display !== 'none' && st.visibility !== 'hidden' && st.opacity !== '0';
+    };
+
+    const getLabelRects = (exactNames) => {
+      const rects = [];
+      try {
+        const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+        let tn;
+        let c = 0;
+        while ((tn = walker.nextNode()) && c < 12000) {
+          c++;
+          const tx = (tn.nodeValue || '').replace(/\\s+/g, '');
+          if (exactNames.includes(tx)) {
+            const pe = tn.parentElement;
+            if (pe && isVis(pe)) rects.push(pe.getBoundingClientRect());
+          }
+        }
+      } catch (e) { /* ignore */ }
+      return rects;
+    };
+
+    const reqLbls = getLabelRects(['*요구일자', '요구일자', '요구일자*']);
+    const endLbls = getLabelRects(['*완료요구일자', '완료요구일자', '완료요구일자*']);
+
+    // 넥사크로 Calendar 컴포넌트 탐색 (깊이 24 + DOM ID 직접 해석 보강)
+    const calendars = [];
+    const visited = new Set();
+    const walk = (obj, depth) => {
+      if (!obj || depth > 24 || visited.has(obj) || typeof obj !== 'object') return;
+      visited.add(obj);
+      try {
+        if (obj._type_name === 'Calendar' && typeof obj.set_value === 'function') {
+          calendars.push(obj);
+          return;
+        }
+        if (obj.components && typeof obj.components.length === 'number') {
+          for (let i = 0; i < obj.components.length; i++) walk(obj.components[i], depth + 1);
+        }
+        if (obj.all && typeof obj.all.length === 'number') {
+          for (let i = 0; i < Math.min(obj.all.length, 200); i++) walk(obj.all[i], depth + 1);
+        }
+        if (obj.form) walk(obj.form, depth + 1);
+        if (obj.frames && typeof obj.frames.length === 'number') {
+          for (let i = 0; i < obj.frames.length; i++) walk(obj.frames[i], depth + 1);
+        }
+        if (obj.tabpages && typeof obj.tabpages.length === 'number') {
+          for (let i = 0; i < obj.tabpages.length; i++) walk(obj.tabpages[i], depth + 1);
+        }
+      } catch (e) { /* ignore */ }
+    };
+    try {
+      const app = window.nexacro && typeof window.nexacro.getApplication === 'function'
+        ? window.nexacro.getApplication()
+        : (window.application || null);
+      if (app) {
+        walk(app.mainframe || app, 0);
+        const domCals = document.querySelectorAll('div.Calendar[id^="mainframe."]');
+        for (let i = 0; i < domCals.length; i++) {
+          const parts = domCals[i].id.split(':')[0].split('.');
+          let cur = app;
+          for (let p = 0; p < parts.length && cur; p++) cur = cur[parts[p]];
+          if (cur && typeof cur.set_value === 'function' && !visited.has(cur)) {
+            visited.add(cur);
+            calendars.push(cur);
+          }
+        }
+      }
+    } catch (e) { /* ignore */ }
+
+    const pickCalNear = (lblRects) => {
+      let best = null;
+      let bestDist = 9999;
+      for (let i = 0; i < calendars.length; i++) {
+        const cal = calendars[i];
+        if (cal.visible === false || cal.enable === false || cal.readonly === true) continue;
+        const h = cal._control_element && cal._control_element.handle;
+        if (!h || !isVis(h)) continue;
+        const r = h.getBoundingClientRect();
+        for (let j = 0; j < lblRects.length; j++) {
+          const lr = lblRects[j];
+          const dy = Math.abs((lr.top + lr.height / 2) - (r.top + r.height / 2));
+          const dx = r.left - lr.right;
+          if (dy <= 26 && dx >= -12 && dx <= 150 && dx < bestDist) {
+            bestDist = dx;
+            best = cal;
+          }
+        }
+      }
+      return best;
+    };
+
+    const setCalVal = (cal, ymd) => {
+      if (!cal) return false;
+      try {
+        const prev = cal.value;
+        cal.set_value(ymd);
+        if (typeof cal.updateToDataset === 'function') cal.updateToDataset();
+        if (cal.onchanged && typeof cal.onchanged._fireEvent === 'function') {
+          try { cal.onchanged._fireEvent(cal, { pretext: prev, posttext: ymd, prevalue: prev, postvalue: ymd }); } catch (e) { /* ignore */ }
+        }
+        return true;
+      } catch (e) {
+        return false;
+      }
+    };
+
+    const reqCal = pickCalNear(reqLbls);
+    const endCal = pickCalNear(endLbls);
+    const filledReqDate = setCalVal(reqCal, pair.reqYmd);
+    const filledEndDate = setCalVal(endCal, pair.endYmd);
+
+    return {
+      ok: filledReqDate || filledEndDate,
+      filledReqDate,
+      filledEndDate,
+      reqCalId: reqCal ? (reqCal.id || '') : '',
+      endCalId: endCal ? (endCal.id || '') : '',
+      pair,
+    };
+  })(${JSON.stringify(pair)})`;
+
+  const results = await Promise.all(frames.map((f) => execInFrameWithTimeout(f, script, 1500)));
+  const hit = results.find((r) => r && r.ok) || results.find(Boolean);
+  return hit || { ok: false, filledReqDate: false, filledEndDate: false, pair };
+}
+
+/**
+ * K-에듀파인 품의등록: [예산선택] 팝업을 자동으로 열고, 권한이 부여된 예산 목록 중
+ * budgetCode(예: "교수학습활동지원 > 일반교과운영 > 교과수업재료비")와 일치하는 행을 자동 선택·적용
+ */
+async function autoSelectPumuiBudgetInView(webContents, budgetCode, options = {}) {
+  const { isCancelled = () => false } = options;
+  const rawCode = String(budgetCode || '').trim();
+  if (!rawCode || !webContents || webContents.isDestroyed()) {
+    return { ok: false, openedPopup: false, matched: false, reason: 'empty_budget_code' };
+  }
+  const frames = getFramesSafely(webContents);
+  if (frames.length === 0) return { ok: false, openedPopup: false, matched: false, reason: 'no_frames' };
+
+  // 1단계: 품의등록 화면의 [예산선택] 버튼 클릭
+  const openBtnScript = `(() => {
+    const isVis = (el) => {
+      if (!el || !el.getBoundingClientRect) return false;
+      const r = el.getBoundingClientRect();
+      if (r.width < 20 || r.height < 12) return false;
+      const st = window.getComputedStyle(el);
+      return st.display !== 'none' && st.visibility !== 'hidden' && st.opacity !== '0';
+    };
+
+    // Nexacro Button 우선 탐색
+    try {
+      const app = window.nexacro && typeof window.nexacro.getApplication === 'function'
+        ? window.nexacro.getApplication()
+        : (window.application || null);
+      if (app) {
+        const visited = new Set();
+        let foundBtn = null;
+        const walk = (obj, depth) => {
+          if (!obj || depth > 24 || visited.has(obj) || typeof obj !== 'object' || foundBtn) return;
+          visited.add(obj);
+          try {
+            if (obj._type_name === 'Button' && obj.visible !== false && obj.enable !== false) {
+              const t = String(obj.text || '').replace(/\\s+/g, '');
+              if (t === '예산선택') {
+                const h = obj._control_element && obj._control_element.handle;
+                if (!h || isVis(h)) { foundBtn = obj; return; }
+              }
+            }
+            if (obj.components && typeof obj.components.length === 'number') {
+              for (let i = 0; i < obj.components.length; i++) walk(obj.components[i], depth + 1);
+            }
+            if (obj.all && typeof obj.all.length === 'number') {
+              for (let i = 0; i < Math.min(obj.all.length, 200); i++) walk(obj.all[i], depth + 1);
+            }
+            if (obj.form) walk(obj.form, depth + 1);
+            if (obj.frames && typeof obj.frames.length === 'number') {
+              for (let i = 0; i < obj.frames.length; i++) walk(obj.frames[i], depth + 1);
+            }
+            if (obj.tabpages && typeof obj.tabpages.length === 'number') {
+              for (let i = 0; i < obj.tabpages.length; i++) walk(obj.tabpages[i], depth + 1);
+            }
+          } catch (e) { /* ignore */ }
+        };
+        walk(app.mainframe || app, 0);
+        if (foundBtn && typeof foundBtn.click === 'function') {
+          foundBtn.click();
+          return { clicked: true, via: 'nexa-btn', id: foundBtn.id || '' };
+        }
+      }
+    } catch (e) { /* ignore */ }
+
+    // DOM 버튼 보조 탐색
+    const els = document.querySelectorAll('div.Button, button, .nexacontentsbox');
+    for (let i = 0; i < Math.min(els.length, 3000); i++) {
+      const el = els[i];
+      if ((el.textContent || '').replace(/\\s+/g, '') !== '예산선택') continue;
+      if (!isVis(el)) continue;
+      const tgt = el.closest('div.Button, button') || el;
+      const r = tgt.getBoundingClientRect();
+      const common = { bubbles: true, cancelable: true, view: window, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, button: 0, buttons: 1 };
+      tgt.dispatchEvent(new MouseEvent('mousedown', common));
+      tgt.dispatchEvent(new MouseEvent('mouseup', { ...common, buttons: 0 }));
+      tgt.dispatchEvent(new MouseEvent('click', { ...common, buttons: 0 }));
+      return { clicked: true, via: 'dom-btn' };
+    }
+    return { clicked: false };
+  })()`;
+
+  // 순차 실행으로 첫 성공 프레임에서 1회만 [예산선택] 클릭 (중복 팝업 방지)
+  let clicked = false;
+  for (const f of frames) {
+    const r = await execInFrameWithTimeout(f, openBtnScript, 1500);
+    if (r && r.clicked) {
+      clicked = true;
+      break;
+    }
+  }
+  if (!clicked) {
+    return { ok: false, openedPopup: false, matched: false, reason: 'budget_btn_not_found' };
+  }
+
+  // 2단계: [예산선택] 팝업 로딩 대기 + 권한 예산 목록에서 budgetCode 매칭 행 선택·적용
+  const selectPopupScript = `((rawBudgetCode) => {
+    const norm = (s) => String(s || '').replace(/[\\s·•ㆍ\\-_()/\\[\\]]+/g, '').toLowerCase();
+    const parts = String(rawBudgetCode || '')
+      .split(/[>|\\/]+/)
+      .map((s) => s.trim())
+      .filter((s) => s.length >= 2);
+    const normParts = parts.map(norm).filter(Boolean);
+    if (normParts.length === 0) return { popupFound: false, reason: 'no_keywords' };
+    const leafKw = normParts[normParts.length - 1];
+
+    const app = window.nexacro && typeof window.nexacro.getApplication === 'function'
+      ? window.nexacro.getApplication()
+      : (window.application || null);
+    if (!app) return { popupFound: false, reason: 'no_nexacro' };
+
+    // 넥사크로 17 공식 API: nexacro.getPopupFrames()만 우선 사용 (WorkFrame MDI ChildFrame 오인 차단!)
+    const popups = [];
+    const popSeen = new Set();
+    const pushPop = (p) => {
+      if (p && p.form && !popSeen.has(p)) {
+        popSeen.add(p);
+        popups.push(p);
+      }
+    };
+    try {
+      if (window.nexacro && typeof window.nexacro.getPopupFrames === 'function') {
+        const pf1 = window.nexacro.getPopupFrames(app.mainframe);
+        if (pf1 && typeof pf1.length === 'number') {
+          for (let i = 0; i < pf1.length; i++) pushPop(pf1[i]);
+        }
+        const pf2 = window.nexacro.getPopupFrames();
+        if (pf2 && typeof pf2.length === 'number') {
+          for (let i = 0; i < pf2.length; i++) pushPop(pf2[i]);
+        }
+      }
+    } catch (e) { /* ignore */ }
+    if (popups.length === 0) {
+      try {
+        const pf = app.popupframes;
+        if (pf && typeof pf.length === 'number') {
+          for (let i = 0; i < pf.length; i++) pushPop(pf[i]);
+        }
+      } catch (e) { /* ignore */ }
+    }
+    if (popups.length === 0) {
+      try {
+        const domPops = document.querySelectorAll('div.ChildFrame[id^="mainframe."]');
+        for (let i = 0; i < domPops.length; i++) {
+          const el = domPops[i];
+          if (/WorkFrame|SubHFrameSet|MainVFrameSet/.test(el.id || '')) continue;
+          const st = window.getComputedStyle(el);
+          const r = el.getBoundingClientRect();
+          if (st.display === 'none' || st.visibility === 'hidden' || r.width < 250 || r.height < 180) continue;
+          const pParts = el.id.split(':')[0].split('.');
+          let cur = app;
+          for (let k = 0; k < pParts.length && cur; k++) cur = cur[pParts[k]];
+          if (cur && cur.form && cur !== app.mainframe) pushPop(cur);
+        }
+      } catch (e) { /* ignore */ }
+    }
+
+    if (popups.length === 0) return { popupFound: false, loading: true };
+
+    const activePop = popups[popups.length - 1];
+    const grids = [];
+    const buttons = [];
+    const visited = new Set();
+    const walk = (obj, depth) => {
+      if (!obj || depth > 18 || visited.has(obj) || typeof obj !== 'object') return;
+      visited.add(obj);
+      try {
+        if (typeof obj.getCellCount === 'function' && typeof obj.getCellProperty === 'function' && typeof obj.getBindDataset === 'function') {
+          grids.push(obj);
+          return;
+        }
+        if (obj._type_name === 'Button' && obj.visible !== false && obj.enable !== false) {
+          buttons.push(obj);
+        }
+        if (obj.components && typeof obj.components.length === 'number') {
+          for (let i = 0; i < obj.components.length; i++) walk(obj.components[i], depth + 1);
+        }
+        if (obj.all && typeof obj.all.length === 'number') {
+          for (let i = 0; i < Math.min(obj.all.length, 200); i++) walk(obj.all[i], depth + 1);
+        }
+        if (obj.form) walk(obj.form, depth + 1);
+        if (obj.tabpages && typeof obj.tabpages.length === 'number') {
+          for (let i = 0; i < obj.tabpages.length; i++) walk(obj.tabpages[i], depth + 1);
+        }
+      } catch (e) { /* ignore */ }
+    };
+    walk(activePop.form, 0);
+
+    // 팝업 내 예산 목록 Grid 찾기 (산출내역/세부사업/예산잔액 헤더가 있고 데이터가 로드된 그리드 우선)
+    let budgetGrid = null;
+    let budgetDs = null;
+    let chkColId = '';
+    for (let i = 0; i < grids.length; i++) {
+      const g = grids[i];
+      if (g.visible === false) continue;
+      let ds = null;
+      try { ds = g.getBindDataset(); } catch (e) { continue; }
+      if (!ds || typeof ds.getRowCount !== 'function' || ds.getRowCount() <= 0) continue;
+
+      let hJoin = '';
+      try {
+        const hCnt = g.getCellCount('head') || 0;
+        const hs = [];
+        for (let c = 0; c < hCnt; c++) hs.push(String(g.getCellProperty('head', c, 'text') || '').replace(/\\s+/g, ''));
+        hJoin = hs.join('|');
+      } catch (e) { /* ignore */ }
+      if (hJoin && !/산출내역|세부사업|원가통계비목|예산잔액/.test(hJoin)) continue;
+
+      budgetGrid = g;
+      budgetDs = ds;
+      // 체크박스 컬럼 탐색 (헤더 '선택' 또는 checkboxcontrol / bind 컬럼명)
+      try {
+        const bCnt = g.getCellCount('body') || 0;
+        const hCnt = g.getCellCount('head') || 0;
+        for (let c = 0; c < bCnt; c++) {
+          const hTxt = c < hCnt ? String(g.getCellProperty('head', c, 'text') || '').replace(/\\s+/g, '') : '';
+          const dt = String(g.getCellProperty('body', c, 'displaytype') || '').toLowerCase();
+          const ed = String(g.getCellProperty('body', c, 'edittype') || '').toLowerCase();
+          const tx = String(g.getCellProperty('body', c, 'text') || '');
+          const m = tx.match(/^bind:(.+)$/i);
+          if (m && (hTxt === '선택' || dt.includes('checkbox') || ed.includes('checkbox') || /chk|check|sel/i.test(m[1]))) {
+            chkColId = m[1].trim();
+            break;
+          }
+        }
+      } catch (e) { /* ignore */ }
+      break;
+    }
+
+    if (!budgetDs) {
+      return { popupFound: true, rowCount: 0, loading: true, gridCount: grids.length };
+    }
+
+    const rowCount = budgetDs.getRowCount();
+    const colCount = typeof budgetDs.getColCount === 'function' ? budgetDs.getColCount() : 0;
+    const colIds = [];
+    for (let c = 0; c < colCount; c++) {
+      try { colIds.push(budgetDs.getColID(c)); } catch (e) { /* ignore */ }
+    }
+
+    let bestRow = -1;
+    let bestScore = 0;
+    let bestRowSummary = '';
+
+    for (let r = 0; r < rowCount; r++) {
+      // 소계/총계 요약행(RowLevel > 0) 제외
+      try {
+        if (typeof budgetDs.getRowLevel === 'function' && budgetDs.getRowLevel(r) > 0) continue;
+      } catch (e) { /* ignore */ }
+
+      const vals = [];
+      let balance = 0;
+      for (let c = 0; c < colIds.length; c++) {
+        const cid = colIds[c];
+        const v = budgetDs.getColumn(r, cid);
+        if (v !== null && v !== undefined && String(v).trim()) {
+          const sv = String(v).trim();
+          vals.push(sv);
+          if (/blce|jan|rmnd|amt|잔액/i.test(cid)) {
+            const num = Number(sv.replace(/[^0-9.-]/g, ''));
+            if (!Number.isNaN(num) && num > balance) balance = num;
+          }
+        }
+      }
+      if (vals.some((v) => v === '소계' || v === '총계' || v === '합계')) continue;
+      const rowJoined = norm(vals.join(' '));
+      let score = 0;
+      if (rowJoined.includes(leafKw)) score += 120;
+      for (let k = 0; k < normParts.length - 1; k++) {
+        if (rowJoined.includes(normParts[k])) score += 45;
+      }
+      if (score > 0 && balance > 0) score += 15;
+      if (score > bestScore) {
+        bestScore = score;
+        bestRow = r;
+        bestRowSummary = vals.slice(0, 6).join(' / ').slice(0, 100);
+      }
+    }
+
+    // 말단 예산과목(예: 교과수업재료비) 또는 상위 2개 이상 일치하지 않으면 오선택 방지를 위해 사용자에게 맡김
+    if (bestRow < 0 || bestScore < 90) {
+      return { popupFound: true, rowCount, matched: false, bestScore, keywords: parts };
+    }
+
+    // 일치 행 선택 + 체크박스 체크
+    try { budgetDs.set_rowposition(bestRow); } catch (e) { /* ignore */ }
+    if (chkColId) {
+      try { budgetDs.setColumn(bestRow, chkColId, '1'); } catch (e) {
+        try { budgetDs.setColumn(bestRow, chkColId, 1); } catch (e2) { /* ignore */ }
+      }
+    }
+
+    // 팝업의 [적용] / [선택] / [확인] 버튼 클릭
+    let confirmBtn = null;
+    const priority = ['적용', '선택', '확인', '추가'];
+    for (let p = 0; p < priority.length && !confirmBtn; p++) {
+      for (let i = 0; i < buttons.length; i++) {
+        const t = String(buttons[i].text || '').replace(/\\s+/g, '');
+        if (t === priority[p]) { confirmBtn = buttons[i]; break; }
+      }
+    }
+
+    let applied = false;
+    if (confirmBtn && typeof confirmBtn.click === 'function') {
+      try {
+        confirmBtn.click();
+        applied = true;
+      } catch (e) { /* ignore */ }
+    }
+
+    return {
+      popupFound: true,
+      rowCount,
+      matched: true,
+      applied,
+      bestRow,
+      bestScore,
+      bestRowSummary,
+      confirmBtnText: confirmBtn ? confirmBtn.text : '',
+    };
+  })(${JSON.stringify(rawCode)})`;
+
+  const startMs = Date.now();
+  let lastPopupState = null;
+
+  // 예산선택 팝업 서버 조회에 3~6초가 걸릴 수 있으므로 최대 9.5초 대기 (데이터가 뜨는 즉시 매칭·확인 클릭!)
+  while (Date.now() - startMs < 9500) {
+    if (isCancelled()) return { ok: false, openedPopup: true, matched: false, cancelled: true };
+    await sleep(320);
+    const liveFrames = getFramesSafely(webContents);
+    let popHit = null;
+    for (const f of liveFrames) {
+      const r = await execInFrameWithTimeout(f, selectPopupScript, 1500);
+      if (r && r.popupFound) {
+        popHit = r;
+        break;
+      }
+    }
+    if (!popHit) continue;
+    lastPopupState = popHit;
+
+    if (popHit.matched) {
+      await sleep(550);
+      return { ok: Boolean(popHit.applied), openedPopup: true, ...popHit };
+    }
+    // 팝업에 데이터 행이 로드되었으나 일치하는 예산 과목이 없으면 즉시 종료 (팝업은 열어둠!)
+    if (popHit.rowCount > 0 && !popHit.loading) {
+      return { ok: false, openedPopup: true, ...popHit };
+    }
+  }
+
+  return { ok: false, openedPopup: true, matched: false, lastPopupState };
 }
 
 module.exports = {
@@ -1879,7 +3514,14 @@ module.exports = {
   navigateToMenuInView,
   launchServiceInPortalView,
   isServiceUiReady,
+  selectEdufineFormInView,
+  waitForEdufineEditorReady,
   fillEdufineFieldsInView,
+  probePumuiGridStateInView,
+  fillPumuiItemsInView,
+  fillPumuiDatesInView,
+  autoSelectPumuiBudgetInView,
+  computePumuiDatePair,
   showNavCurtain,
   hideNavCurtain,
 };

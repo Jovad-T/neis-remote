@@ -2,6 +2,8 @@ const fs = require('fs');
 const path = require('path');
 const { DEFAULT_CONFIG } = require('../data/defaults');
 const { DEFAULT_DOC_MAKER_STATE } = require('../data/docMakerDefaults');
+const { DEFAULT_NOTICE_MAKER_STATE, DEFAULT_SCHOOL_TEMPLATE } = require('../data/noticeMakerDefaults');
+const { DEFAULT_NEIS_AUTO_STATE } = require('../data/neisAutoDefaults');
 
 function deepClone(obj) {
   return JSON.parse(JSON.stringify(obj));
@@ -180,12 +182,36 @@ function mergeConfig(defaults, saved) {
         savedTemplates: Array.isArray(inc.savedTemplates) ? inc.savedTemplates : [],
         recentDocs: Array.isArray(inc.recentDocs) ? inc.recentDocs : [],
       };
+    } else if (key === 'noticeMaker') {
+      const base = deepClone(DEFAULT_NOTICE_MAKER_STATE);
+      const inc = saved.noticeMaker && typeof saved.noticeMaker === 'object' ? saved.noticeMaker : {};
+      result.noticeMaker = {
+        ...base,
+        ...inc,
+        schoolTemplate: Object.assign({}, deepClone(DEFAULT_SCHOOL_TEMPLATE), inc.schoolTemplate || {}),
+        savedTemplates: Array.isArray(inc.savedTemplates) ? inc.savedTemplates : [],
+        recentNotices: Array.isArray(inc.recentNotices) ? inc.recentNotices : [],
+      };
+    } else if (key === 'neisAuto') {
+      const base = deepClone(DEFAULT_NEIS_AUTO_STATE);
+      const inc = saved.neisAuto && typeof saved.neisAuto === 'object' ? saved.neisAuto : {};
+      result.neisAuto = {
+        ...base,
+        ...inc,
+        datasets: Object.assign({}, base.datasets, inc.datasets || {}),
+      };
     } else if (saved[key] !== undefined) {
       result[key] = saved[key];
     }
   }
   if (!result.docMaker) {
     result.docMaker = deepClone(DEFAULT_DOC_MAKER_STATE);
+  }
+  if (!result.noticeMaker) {
+    result.noticeMaker = deepClone(DEFAULT_NOTICE_MAKER_STATE);
+  }
+  if (!result.neisAuto) {
+    result.neisAuto = deepClone(DEFAULT_NEIS_AUTO_STATE);
   }
   return result;
 }
@@ -303,6 +329,115 @@ class ConfigStore {
     this.config.docMaker = next;
     this.save();
     return this.config.docMaker;
+  }
+
+  getNoticeMakerState() {
+    if (!this.config.noticeMaker) {
+      this.config.noticeMaker = deepClone(DEFAULT_NOTICE_MAKER_STATE);
+    }
+    const shared = this.getDocMakerState();
+    return {
+      ...this.config.noticeMaker,
+      schoolTemplate: Object.assign({}, deepClone(DEFAULT_SCHOOL_TEMPLATE), this.config.noticeMaker.schoolTemplate || {}),
+      profile: deepClone(shared.profile || DEFAULT_DOC_MAKER_STATE.profile),
+      geminiApiKey: shared.geminiApiKey || '',
+      geminiModel: shared.geminiModel || 'auto',
+    };
+  }
+
+  updateNoticeMakerState(patch) {
+    const cur = this.config.noticeMaker || deepClone(DEFAULT_NOTICE_MAKER_STATE);
+    const p = patch || {};
+    // 학교 프로필·Gemini 설정은 공문/품의 메이커와 양방향 공유
+    const sharedPatch = {};
+    if (p.profile) sharedPatch.profile = p.profile;
+    if (p.geminiApiKey !== undefined) sharedPatch.geminiApiKey = p.geminiApiKey;
+    if (p.geminiModel !== undefined) sharedPatch.geminiModel = p.geminiModel;
+    if (Object.keys(sharedPatch).length > 0) {
+      this.updateDocMakerState(sharedPatch);
+    }
+
+    const next = { ...cur };
+    if (p.paperStyle !== undefined) next.paperStyle = p.paperStyle;
+    if (p.senderSuffix !== undefined) next.senderSuffix = p.senderSuffix;
+    if (p.showStampHint !== undefined) next.showStampHint = Boolean(p.showStampHint);
+    if (p.noticeSeq !== undefined) next.noticeSeq = Number(p.noticeSeq) || cur.noticeSeq;
+    if (p.schoolTemplate && typeof p.schoolTemplate === 'object') {
+      next.schoolTemplate = Object.assign(
+        {},
+        deepClone(DEFAULT_SCHOOL_TEMPLATE),
+        cur.schoolTemplate || {},
+        p.schoolTemplate,
+      );
+    }
+    if (Array.isArray(p.savedTemplates)) next.savedTemplates = p.savedTemplates.slice(0, 40);
+    if (Array.isArray(p.recentNotices)) next.recentNotices = p.recentNotices.slice(0, 20);
+
+    this.config.noticeMaker = next;
+    this.save();
+    return this.getNoticeMakerState();
+  }
+
+  getNeisAutoState() {
+    if (!this.config.neisAuto) {
+      this.config.neisAuto = deepClone(DEFAULT_NEIS_AUTO_STATE);
+    }
+    const rawDs = this.config.neisAuto.datasets || {};
+    const mergedDs = Object.assign({}, deepClone(DEFAULT_NEIS_AUTO_STATE.datasets), rawDs);
+    const mergedArchive = Object.assign({}, deepClone(DEFAULT_NEIS_AUTO_STATE.nugaArchive), this.config.neisAuto.nugaArchive || {});
+    // 구버전 단일 creative / creativeNuga / nuga 데이터셋 자동 마이그레이션 (기존 자율·자치 데이터 보존!)
+    if (Array.isArray(rawDs.creative) && rawDs.creative.length > 0 && mergedDs.creative_auto.length === 0) {
+      mergedDs.creative_auto = rawDs.creative;
+    }
+    if (Array.isArray(rawDs.creativeNuga) && rawDs.creativeNuga.length > 0 && mergedDs.creativeNuga_auto.length === 0) {
+      mergedDs.creativeNuga_auto = rawDs.creativeNuga;
+    }
+    if (Array.isArray(rawDs.nuga) && rawDs.nuga.length > 0 && mergedDs.behaviorNuga.length === 0 && mergedDs.creativeNuga_auto.length === 0) {
+      mergedDs.behaviorNuga = rawDs.nuga;
+    }
+    delete mergedDs.creative;
+    delete mergedDs.creativeNuga;
+    delete mergedDs.nuga;
+    const activeMode = this.config.neisAuto.activeMode === 'nuga' ? 'behaviorNuga' : (this.config.neisAuto.activeMode || 'setuk');
+    const shared = this.getDocMakerState();
+    return {
+      ...this.config.neisAuto,
+      activeMode,
+      useNugaForAi: this.config.neisAuto.useNugaForAi !== false,
+      datasets: mergedDs,
+      nugaArchive: mergedArchive,
+      geminiApiKey: shared.geminiApiKey || '',
+      geminiModel: shared.geminiModel || 'auto',
+    };
+  }
+
+  updateNeisAutoState(patch) {
+    const cur = this.config.neisAuto || deepClone(DEFAULT_NEIS_AUTO_STATE);
+    const p = patch || {};
+    const sharedPatch = {};
+    if (p.geminiApiKey !== undefined) sharedPatch.geminiApiKey = p.geminiApiKey;
+    if (p.geminiModel !== undefined) sharedPatch.geminiModel = p.geminiModel;
+    if (Object.keys(sharedPatch).length > 0) {
+      this.updateDocMakerState(sharedPatch);
+    }
+
+    const next = { ...cur };
+    if (p.activeMode !== undefined) next.activeMode = p.activeMode;
+    if (p.creativeSubArea !== undefined) next.creativeSubArea = p.creativeSubArea;
+    if (p.subjectName !== undefined) next.subjectName = String(p.subjectName || '');
+    if (p.fillStrategy !== undefined) next.fillStrategy = p.fillStrategy;
+    if (p.useNugaForAi !== undefined) next.useNugaForAi = Boolean(p.useNugaForAi);
+    if (p.delayMs !== undefined) next.delayMs = Math.max(150, Math.min(2000, Number(p.delayMs) || 320));
+    if (p.datasets && typeof p.datasets === 'object') {
+      next.datasets = Object.assign({}, deepClone(DEFAULT_NEIS_AUTO_STATE.datasets), cur.datasets || {}, p.datasets);
+    }
+    if (p.nugaArchive && typeof p.nugaArchive === 'object') {
+      next.nugaArchive = Object.assign({}, deepClone(DEFAULT_NEIS_AUTO_STATE.nugaArchive), cur.nugaArchive || {}, p.nugaArchive);
+    }
+
+    this.config.neisAuto = next;
+    this.save();
+    return this.getNeisAutoState();
   }
 
   resetDefaults() {

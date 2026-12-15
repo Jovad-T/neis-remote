@@ -1,0 +1,455 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:;" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>나이스 자동입력 스튜디오 — 마이 나이스리모컨</title>
+  <link rel="stylesheet" href="./neis-auto.css" />
+</head>
+<body>
+  <div class="studio-shell">
+    <!-- Zone 1: 좌측 수직 스튜디오 레일 -->
+    <aside class="studio-rail" aria-label="나이스 입력 영역 및 도구">
+      <div class="rail-brand" title="마이 나이스리모컨 · 나이스 자동입력 스튜디오">
+        <img src="../../assets/icon.png" alt="마이 나이스리모컨" class="rail-logo" width="36" height="36" />
+      </div>
+
+      <nav class="rail-nav" id="modeTabs" aria-label="입력 영역">
+        <!-- JS 동적 렌더링 -->
+      </nav>
+
+      <div class="rail-spacer"></div>
+
+      <div class="rail-utils">
+        <button class="rail-util-btn" id="btnRailPaste" title="엑셀·구글시트 복사/붙여넣기로 명렬 일괄 불러오기">
+          <span>📋</span>
+          <small>붙여넣기</small>
+        </button>
+        <button class="rail-util-btn" id="btnRailImport" title="엑셀(.xlsx) 또는 CSV 파일 불러오기">
+          <span>📂</span>
+          <small>엑셀열기</small>
+        </button>
+        <button class="rail-util-btn" id="btnRailExport" title="현재 명렬·내용을 엑셀 호환 CSV로 백업 저장">
+          <span>💾</span>
+          <small>CSV저장</small>
+        </button>
+        <button class="rail-util-btn" id="btnOpenAiSettings" title="Gemini AI 연결 설정 (공문/가정통신문 메이커와 자동 공유)">
+          <span>✨</span>
+          <small>AI</small>
+          <i class="rail-dot" id="aiStatusDot"></i>
+        </button>
+      </div>
+    </aside>
+
+    <!-- Zone 2: 중앙 학급 명렬 · 일괄 작업 테이블 -->
+    <section class="roster-pane" id="rosterPane">
+      <header class="pane-head">
+        <div class="pane-title-row">
+          <div class="title-left">
+            <h1 id="activeModeTitle">과목별 세특 자동입력</h1>
+            <span class="byte-cap-badge" id="byteLimitBadge">최대 1,500 B</span>
+          </div>
+          <div class="mode-extra-controls">
+            <select id="creativeSubAreaSelect" class="na-select hidden" title="창체 세부 영역">
+              <option value="auto">자율·자치 (1,500B)</option>
+              <option value="club">동아리 (1,500B)</option>
+              <option value="career">진로 (2,100B)</option>
+            </select>
+            <input type="text" id="subjectNameInput" class="na-input-sm" placeholder="과목명 (예: 음악, 수학)" />
+          </div>
+        </div>
+        <p class="pane-desc" id="activeModeDesc">교과 세부능력 및 특기사항 (1,500 Byte · 한글 약 500자)</p>
+
+        <!-- 창체 / 창체누가 전용: 자율·자치 / 동아리 / 진로 독립 3분할 탭 -->
+        <div class="creative-subtabs hidden" id="creativeSubTabs" role="tablist">
+          <button type="button" class="cs-tab active" data-sub="auto">🌱 자율·자치 <small id="subByteAuto">1,500B</small> <span class="cs-cnt" id="subCntAuto">0</span></button>
+          <button type="button" class="cs-tab" data-sub="club">🎨 동아리 <small id="subByteClub">1,500B</small> <span class="cs-cnt" id="subCntClub">0</span></button>
+          <button type="button" class="cs-tab" data-sub="career">🧭 진로 <small id="subByteCareer">2,100B</small> <span class="cs-cnt" id="subCntCareer">0</span></button>
+        </div>
+
+        <div class="roster-toolbar">
+          <div class="rt-left">
+            <button class="na-btn na-btn-indigo" id="btnReadNeisRoster" title="현재 열린 4세대 나이스 화면에서 학생 번호·성명 바로 가져오기">📥 나이스 명렬</button>
+            <button class="na-btn na-btn-outline" id="btnOpenPasteModal">📋 엑셀 복붙</button>
+            <button class="na-btn na-btn-outline" id="btnAddRow">+ 학생</button>
+            <button class="na-btn na-btn-violet" id="btnBatchAiGen" title="키워드가 있는 학생들의 문구를 AI(또는 오프라인 초안)로 일괄 생성">✨ 일괄 생성</button>
+            <button class="na-btn na-btn-outline" id="btnAuditAll" title="전체 학생 바이트 초과·기재금지어·어미 일괄 점검">🔍 전체 점검</button>
+          </div>
+          <div class="rt-right">
+            <button class="ghost-mini" id="btnLoadSample">🪄 예시</button>
+            <button class="ghost-mini danger" id="btnClearRoster">🗑 비우기</button>
+          </div>
+        </div>
+
+        <!-- 누가기록 전용: 나이스 활동일자(일자 · 시간표내역) 연동 바 -->
+        <div class="nuga-date-bar hidden" id="nugaDateBar">
+          <button class="na-btn na-btn-indigo" id="btnReadActivityDates" title="열려 있는 나이스 누가기록 화면의 왼쪽 [활동일자] 표 전체 불러오기">📅 활동일자 불러오기</button>
+          <select id="nugaActivityDateSelect" class="na-select nuga-date-select" title="나이스 활동일자 선택 (선택 시 나이스 화면 해당 일자로 전환)">
+            <option value="">활동일자를 먼저 불러와 주세요 (예: 2026.03.04.(수) · [7교시] 학급회)</option>
+          </select>
+          <button class="na-btn na-btn-outline" id="btnSyncActivityDate" title="선택한 활동일자로 나이스 화면을 전환하고 해당 일자 누가기록 불러오기">🔄 일자 동기화</button>
+          <button class="na-btn na-btn-violet" id="btnCollectAllNugaDates" title="불러온 모든 활동일자를 순회하며 학생별 누가기록을 누적 아카이브에 자동 수집">📥 전체 일자 수집</button>
+          <span class="nuga-archive-pill" id="nugaArchiveCountBadge" title="창체/행특 종합의견 AI 생성에 자동 연결되는 누적 누가기록 건수">누적 0건</span>
+        </div>
+
+        <!-- 창체 / 행특 전용: 누가기록 → 종합의견 자동 연결 바 -->
+        <div class="nuga-link-bar hidden" id="nugaLinkBar">
+          <div class="nl-left">
+            <span class="nl-summary" id="nugaLinkSummary">🔗 연결된 누가기록: 0명 · 0건</span>
+            <label class="nl-chk"><input type="checkbox" id="chkUseNugaForAi" checked /> AI 생성 시 자동 반영</label>
+          </div>
+          <div class="nl-right">
+            <button class="na-btn na-btn-indigo" id="btnDirectPullNugaFromNeis" title="현재 열린 나이스 화면에서 [누가기록] 탭의 일자별 누가기록을 바로 수집해 연결">📥 나이스 누가기록 불러오기</button>
+            <button class="na-btn na-btn-outline" id="btnPullNugaToKeywords" title="학생별 누적 누가기록을 관찰 키워드/메모 칸으로 가져오기">📋 키워드 반영</button>
+            <button class="na-btn na-btn-violet" id="btnAiSynthFromNuga" title="체크된(또는 전체) 학생의 누적 누가기록을 AI로 종합해 특기사항/종합의견 일괄 작성">✨ 누가기록 종합 생성</button>
+          </div>
+        </div>
+      </header>
+
+      <!-- 상태 요약 바 -->
+      <div class="roster-stats" id="rosterStatsBar">
+        <span class="stat-pill">전체 <strong id="statTotal">0</strong>명</span>
+        <span class="stat-pill ok">입력준비 <strong id="statReady">0</strong>명</span>
+        <span class="stat-pill warn">주의/권고 <strong id="statWarn">0</strong>건</span>
+        <span class="stat-pill err">금지어/초과 <strong id="statErr">0</strong>건</span>
+      </div>
+
+      <!-- 학생 명렬 테이블 -->
+      <div class="roster-table-wrap">
+        <table class="roster-table">
+          <thead>
+            <tr>
+              <th style="width:30px;"><input type="checkbox" id="chkAllRows" title="전체 선택/해제" /></th>
+              <th style="width:46px;">번호</th>
+              <th style="width:74px;">성명</th>
+              <th style="width:28%;">관찰 키워드 · 메모</th>
+              <th>입력 본문 미리보기</th>
+              <th style="width:86px;">Byte / 점검</th>
+              <th style="width:62px;">작업</th>
+            </tr>
+          </thead>
+          <tbody id="rosterTbody">
+            <!-- JS 동적 렌더링 -->
+          </tbody>
+        </table>
+      </div>
+
+      <!-- 하단 공통 문구 일괄 적용 바 -->
+      <div class="common-phrase-bar">
+        <div class="cp-chips" id="commonPhraseChips"></div>
+        <div class="cp-row">
+          <input type="text" id="commonPhraseInput" class="na-input" placeholder="선택한 학생들에게 공통 적용할 문구 입력 (예: 개근, 수업 태도 우수 문구 등)" />
+          <button class="na-btn na-btn-outline" id="btnApplyCommon">선택 학생 일괄 적용</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Zone 3: 우측 선택 학생 상세 편집 · 기재요령 점검 · 나이스 일괄 입력 독 -->
+    <section class="editor-pane" id="editorPane">
+      <!-- 상단 4세대 나이스 라이브 연동 독 -->
+      <div class="neis-dock">
+        <div class="dock-row-top">
+          <div class="dock-group">
+            <select id="fillStrategySelect" class="na-select" title="나이스 기존 입력 내용 처리 방식">
+              <option value="overwrite">기존 내용 덮어쓰기</option>
+              <option value="empty-only">빈 칸인 학생만 채우기</option>
+              <option value="append">기존 내용 뒤에 이어붙이기</option>
+            </select>
+            <button class="dock-btn" id="btnGoNeisMenu" title="4세대 나이스 해당 입력 메뉴로 이동">🧭 나이스 열기</button>
+          </div>
+          <div class="dock-group">
+            <button class="dock-btn" id="btnFillOneStudent" title="현재 선택한 1명만 나이스에 테스트 입력">▶ 1명 테스트</button>
+            <button class="dock-btn primary" id="btnRunNeisBatch" title="체크된(또는 전체) 학생 내용을 4세대 나이스에 순차 자동 입력">🚀 나이스 일괄 입력</button>
+            <button class="dock-btn danger hidden" id="btnStopNeisBatch">⏹ 중지</button>
+          </div>
+        </div>
+
+        <!-- 진행률 바 (일괄 입력 / 일괄 AI 생성 중 표시) -->
+        <div class="progress-wrap hidden" id="batchProgressWrap">
+          <div class="progress-info">
+            <span id="batchProgressText">준비 중…</span>
+            <strong id="batchProgressPct">0%</strong>
+          </div>
+          <div class="progress-track"><div class="progress-fill" id="batchProgressFill"></div></div>
+        </div>
+      </div>
+
+      <!-- 선택 학생 상세 편집 영역 -->
+      <div class="detail-scroll" id="detailEditorWrap">
+        <div class="detail-card">
+          <div class="detail-student-head">
+            <div class="stu-identity">
+              <input type="text" id="edNo" class="na-input stu-no" placeholder="번호" />
+              <input type="text" id="edName" class="na-input stu-name" placeholder="학생 성명" />
+              <input type="text" id="edDate" class="na-input stu-date hidden" placeholder="일자 (예: 2026-12-15)" />
+            </div>
+            <div class="stu-nav-btns">
+              <button class="ghost-mini" id="btnPrevStudent">◀ 이전</button>
+              <button class="ghost-mini" id="btnNextStudent">다음 ▶</button>
+            </div>
+          </div>
+
+          <!-- 창체 / 행특 전용: 선택 학생의 연결된 일자별 누가기록 미리보기 -->
+          <div class="linked-nuga-box hidden" id="linkedNugaBox">
+            <div class="ln-head">
+              <strong>🔗 연결된 일자별 누가기록 (<span id="linkedNugaCount">0</span>건)</strong>
+              <button type="button" class="ghost-mini violet" id="btnAiSynthOne" title="아래 일자별 누가기록과 키워드를 종합해 이 학생의 특기사항/종합의견 생성">✨ 누가기록으로 종합 생성</button>
+            </div>
+            <div class="ln-list" id="linkedNugaList"></div>
+          </div>
+
+          <label class="na-field">
+            <span>
+              관찰 키워드 · 활동 메모
+              <div class="field-inline-btns">
+                <button type="button" class="ghost-mini" id="btnOfflineDraft">⚡ 오프라인 초안</button>
+                <button type="button" class="ghost-mini violet" id="btnAiGenerateOne">✨ AI 문구 생성</button>
+              </div>
+            </span>
+            <textarea id="edKeywords" class="na-textarea sm" placeholder="예: 미적분 실생활 탐구 발표 우수, 모둠장으로서 친구 질문 친절히 설명, 보고서 논리적 작성"></textarea>
+          </label>
+
+          <label class="na-field">
+            <span>
+              나이스 입력 본문 (명사형 종결 `~함.` 권장)
+              <div class="field-inline-btns">
+                <button type="button" class="ghost-mini" id="btnAiTrimOne" title="허용 바이트 이내로 자연스럽게 축약">✂ AI 축약</button>
+                <button type="button" class="ghost-mini" id="btnAiPolishOne" title="금지어 순화 및 명사형 종결어미 다듬기">🛡 AI 순화</button>
+                <button type="button" class="ghost-mini" id="btnCopyOneText">📋 복사</button>
+              </div>
+            </span>
+            <textarea id="edText" class="na-textarea lg" placeholder="여기에 직접 입력하거나 위에서 [✨ AI 문구 생성]을 눌러 보세요."></textarea>
+          </label>
+
+          <!-- 실시간 3-Byte 게이지 -->
+          <div class="byte-meter">
+            <div class="byte-meter-head">
+              <span id="byteCountLabel"><strong>0</strong> / 1,500 Byte <small>(공백 포함 0자 · 한글 3B / 영문·공백 1B / 줄바꿈 2B)</small></span>
+              <span class="byte-status-tag" id="byteStatusTag">여유</span>
+            </div>
+            <div class="byte-bar-track"><div class="byte-bar-fill" id="byteBarFill"></div></div>
+          </div>
+        </div>
+
+        <!-- 교육부 학교생활기록부 기재요령 실시간 점검 카드 -->
+        <div class="audit-card" id="auditCard">
+          <div class="audit-head">
+            <strong>🔍 교육부 기재요령 · 금지어 실시간 점검</strong>
+            <span class="audit-badge ok" id="auditSummaryBadge">점검 통과</span>
+          </div>
+          <div id="auditList" class="audit-list">
+            <div class="audit-empty">학생 내용을 입력하면 대학명·상호·교외수상·가족직업·학생실명·종결어미·바이트 초과 여부를 실시간 점검합니다.</div>
+          </div>
+        </div>
+
+        <div class="safety-note">
+          🛡 <strong>안전 입력 원칙:</strong> 자동 입력은 <strong>번호 + 성명이 일치하는 행</strong>에만 입력하며, 선생님이 직접 검토하실 수 있도록 나이스의 <strong>[저장] 버튼은 자동으로 누르지 않습니다.</strong>
+        </div>
+      </div>
+    </section>
+
+    <!-- Zone 2 (점검기 모드): 생기부 종합 교차·오타·금지어 점검 대시보드 -->
+    <section class="roster-pane audit-pane hidden" id="auditListPane">
+      <header class="pane-head">
+        <div class="pane-title-row">
+          <div class="title-left">
+            <h1>🔍 생기부 종합 점검기</h1>
+            <span class="byte-cap-badge" id="auditScopeBadge">교차 · 오타 · 기재금지 · 3Byte</span>
+          </div>
+          <div class="mode-extra-controls">
+            <select id="auditScopeSelect" class="na-select" title="점검 대상 영역 선택">
+              <option value="all">전체 영역 통합 교차 점검</option>
+              <option value="setuk">과목별 세특</option>
+              <option value="behavior">행동특성 · 종합의견 (900B)</option>
+              <option value="creative_auto">창체 · 자율·자치 (1,500B)</option>
+              <option value="creative_club">창체 · 동아리 (1,500B)</option>
+              <option value="creative_career">창체 · 진로 (2,100B)</option>
+              <option value="attendance">출결 특기사항</option>
+            </select>
+          </div>
+        </div>
+        <p class="pane-desc">타인 실명 혼입 · 학생 간 복붙 유사도 · 영역 간 교차 중복 · 맞춤법/오타 · 기재금지어 · 바이트 초과 일괄 검사</p>
+
+        <div class="roster-toolbar">
+          <div class="rt-left">
+            <button class="na-btn na-btn-indigo" id="btnAuditRefresh">🔄 다시 점검</button>
+            <button class="na-btn na-btn-outline" id="btnAuditImportNeis" title="현재 열린 4세대 나이스 화면의 내용을 불러와 즉시 교차·오타 점검">📥 나이스 화면 불러와 점검</button>
+            <button class="na-btn na-btn-violet" id="btnAuditAutoFixAll" title="맞춤법 오타·이중 공백·중복 마침표를 한 번에 자동 교정">🔧 오타·공백 일괄 교정</button>
+          </div>
+          <div class="rt-right">
+            <button class="ghost-mini" id="btnAuditExportCsv">📊 리포트 CSV</button>
+          </div>
+        </div>
+      </header>
+
+      <!-- 4 KPI 요약 카드 -->
+      <div class="audit-kpi-grid">
+        <div class="audit-kpi">
+          <span class="kpi-lbl">점검 대상</span>
+          <strong class="kpi-val" id="akChecked">0</strong>
+          <small class="kpi-sub">미입력 <span id="akEmpty">0</span>건</small>
+        </div>
+        <div class="audit-kpi err">
+          <span class="kpi-lbl">🚨 심각 (필수 수정)</span>
+          <strong class="kpi-val" id="akError">0</strong>
+          <small class="kpi-sub">타인실명·금지·초과</small>
+        </div>
+        <div class="audit-kpi warn">
+          <span class="kpi-lbl">⚠️ 주의 (검토 필요)</span>
+          <strong class="kpi-val" id="akWarn">0</strong>
+          <small class="kpi-sub">교차중복·오타·문체</small>
+        </div>
+        <div class="audit-kpi ok">
+          <span class="kpi-lbl">✅ 이상 없음</span>
+          <strong class="kpi-val" id="akPass">0</strong>
+          <small class="kpi-sub">기재요령 통과</small>
+        </div>
+      </div>
+
+      <!-- 이슈 유형 필터 바 -->
+      <div class="audit-filter-bar" id="auditFilterBar">
+        <button type="button" class="af-chip active" data-filter="all">전체 <span id="afAll">0</span></button>
+        <button type="button" class="af-chip" data-filter="cross">🔀 교차·중복 <span id="afCross">0</span></button>
+        <button type="button" class="af-chip" data-filter="typo">✏️ 오타·맞춤법 <span id="afTypo">0</span></button>
+        <button type="button" class="af-chip" data-filter="prohibited">🚫 기재금지 <span id="afProhibited">0</span></button>
+        <button type="button" class="af-chip" data-filter="byte">📏 바이트초과 <span id="afByte">0</span></button>
+        <button type="button" class="af-chip" data-filter="style">📝 문체·어미 <span id="afStyle">0</span></button>
+        <button type="button" class="af-chip" data-filter="pass">✅ 통과 <span id="afPass">0</span></button>
+      </div>
+
+      <!-- 점검 결과 테이블 -->
+      <div class="roster-table-wrap">
+        <table class="roster-table audit-table">
+          <thead>
+            <tr>
+              <th style="width:66px;">영역</th>
+              <th style="width:92px;">번호 · 성명</th>
+              <th style="width:74px;">판정</th>
+              <th>검출 요약 (교차 · 오타 · 기재금지)</th>
+              <th style="width:78px;">Byte</th>
+            </tr>
+          </thead>
+          <tbody id="auditResultTbody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Zone 3 (점검기 모드): 선택 학생 원문 하이라이트 · 즉시 교정 · AI 정밀 검수 -->
+    <section class="editor-pane audit-detail-pane hidden" id="auditDetailPane">
+      <div class="neis-dock">
+        <div class="dock-row-top">
+          <div class="dock-group">
+            <span class="ad-student-badge" id="adStudentBadge">항목을 선택해 주세요</span>
+            <span class="byte-cap-badge" id="adBytePill">0 / 1,500 B</span>
+          </div>
+          <div class="dock-group">
+            <button class="dock-btn" id="btnAdFixOne" title="선택 학생의 맞춤법 오타·연속 공백·마침표 즉시 정돈">🔧 오타·공백 정돈</button>
+            <button class="dock-btn primary" id="btnAdAiProofread" title="Gemini AI가 오타·문맥·조사·기재금지어를 정밀 검수 및 교정">✨ AI 정밀 교정</button>
+            <button class="dock-btn" id="btnAdJumpToMode" title="해당 입력 탭으로 이동해 편집·나이스 입력">↗ 입력 탭</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="detail-scroll" id="adBodyWrap">
+        <div class="detail-card">
+          <div class="ad-sec-head">
+            <strong>🔎 문제 표현 하이라이트 미리보기</strong>
+            <div class="ad-legend">
+              <span><i class="lg-dot err"></i>심각(타인실명·금지·자모)</span>
+              <span><i class="lg-dot warn"></i>주의(오타·중복·문체)</span>
+            </div>
+          </div>
+          <div class="ad-highlight-box" id="adHighlightPreview">점검 목록에서 학생을 선택하면 문제 표현이 색상으로 표시됩니다.</div>
+        </div>
+
+        <div class="audit-card">
+          <div class="audit-head">
+            <strong>📋 검출 항목 상세</strong>
+            <span class="audit-badge ok" id="adStatusBadge">대기</span>
+          </div>
+          <div id="adIssueList" class="audit-list">
+            <div class="audit-empty">왼쪽 목록에서 학생을 클릭해 상세 점검 내용을 확인하세요.</div>
+          </div>
+        </div>
+
+        <div class="detail-card">
+          <label class="na-field">
+            <span>
+              ✏️ 본문 즉시 수정 (수정 즉시 자동 저장 및 재점검)
+              <div class="field-inline-btns">
+                <button type="button" class="ghost-mini" id="btnAdCopyText">📋 복사</button>
+              </div>
+            </span>
+            <textarea id="adEditText" class="na-textarea lg" placeholder="왼쪽에서 학생을 선택하면 여기서 바로 수정할 수 있습니다."></textarea>
+          </label>
+          <div id="adAiFindings" class="ad-ai-findings hidden"></div>
+        </div>
+      </div>
+    </section>
+
+    <div id="naToast" class="na-toast hidden"></div>
+  </div>
+
+  <!-- 모달 1: 엑셀 / 구글시트 복사·붙여넣기 일괄 가져오기 -->
+  <div class="na-modal-backdrop hidden" id="pasteModal">
+    <div class="na-modal na-modal-lg">
+      <div class="na-modal-head">
+        <h3>📋 엑셀 · 구글시트 복사 붙여넣기 일괄 가져오기</h3>
+        <button class="na-modal-close" data-close="pasteModal">✕</button>
+      </div>
+      <div class="na-modal-body">
+        <p class="na-help-box">
+          엑셀이나 구글시트에서 <strong>[번호 | 성명 | 내용]</strong> 또는 <strong>[번호 | 성명 | 키워드 | 내용]</strong> 열을 드래그해 <code>Ctrl+C</code> 한 뒤 아래 칸에 <code>Ctrl+V</code> 하세요. 첫 줄 헤더는 자동으로 인식합니다.
+        </p>
+        <textarea id="pasteBulkInput" class="na-textarea lg" placeholder="예시 (탭 또는 쉼표 구분):&#10;번호&#9;성명&#9;키워드&#9;내용&#10;1&#9;김민준&#9;발표 우수&#9;수업에 적극 참여하며 핵심 개념을 논리적으로 발표함.&#10;2&#9;이서연&#9;탐구 보고서&#9;심화 자료를 스스로 조사하여 완성도 높은 보고서를 작성함."></textarea>
+        <div class="na-radio-row">
+          <label><input type="radio" name="pasteMode" value="replace" checked /> 현재 목록을 새 데이터로 교체</label>
+          <label><input type="radio" name="pasteMode" value="merge" /> 기존 명렬에 이름 기준으로 내용 병합/추가</label>
+        </div>
+      </div>
+      <div class="na-modal-foot">
+        <button class="na-btn na-btn-outline" data-close="pasteModal">취소</button>
+        <button class="na-btn na-btn-indigo" id="btnApplyBulkPaste">명렬에 반영</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 모달 2: Gemini AI 설정 (공문/가정통신문 메이커와 자동 공유) -->
+  <div class="na-modal-backdrop hidden" id="aiModal">
+    <div class="na-modal">
+      <div class="na-modal-head">
+        <h3>✨ Gemini AI 생기부 도우미 설정</h3>
+        <button class="na-modal-close" data-close="aiModal">✕</button>
+      </div>
+      <div class="na-modal-body">
+        <p class="na-help-box">
+          공문/품의·가정통신문 메이커에 저장한 <strong>Gemini API 키</strong>가 자동으로 공유됩니다.<br />
+          API 키가 없어도 <strong>오프라인 초안 조합 · 엑셀 불러오기 · 3바이트 계산 · 기재금지어 검사 · 나이스 일괄 자동입력</strong>은 모두 정상 동작합니다.
+        </p>
+        <label class="na-field">
+          <span>Gemini API Key</span>
+          <div style="display:flex;gap:6px;">
+            <input type="password" id="aiApiKeyInput" class="na-input" placeholder="AIza..." autocomplete="off" style="flex:1;" />
+            <button type="button" class="na-btn na-btn-outline" id="btnFetchModels" style="white-space:nowrap;">🔄 최신 모델 조회</button>
+          </div>
+        </label>
+        <label class="na-field">
+          <span>사용 모델 <small id="aiModelStatus" style="font-weight:700;color:#2563eb;"></small></span>
+          <select id="aiModelSelect" class="na-input">
+            <option value="auto">✨ 자동 최신 모델 (권장)</option>
+            <option value="gemini-2.5-flash">gemini-2.5-flash</option>
+            <option value="gemini-2.5-pro">gemini-2.5-pro</option>
+          </select>
+        </label>
+      </div>
+      <div class="na-modal-foot">
+        <button class="na-btn na-btn-outline" data-close="aiModal">닫기</button>
+        <button class="na-btn na-btn-indigo" id="btnSaveAiSettings">설정 저장</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="./neis-auto.js"></script>
+</body>
+</html>

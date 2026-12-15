@@ -209,6 +209,18 @@ const COMMON_PHRASES = [
   '붙임  관련 계획서 1부.  끝.',
 ];
 
+const EDUFINE_STANDARD_FORMS = [
+  { id: '', label: '서식 직접 선택 (목록만)' },
+  { id: '표준서식(결재4인,협조4인)', label: '표준서식(결재4인,협조4인)' },
+  { id: '표준서식(결재5인,협조5인)', label: '표준서식(결재5인,협조5인)' },
+  { id: '표준서식(결재5인,협조10인)', label: '표준서식(결재5인,협조10인)' },
+  { id: '표준서식(결재5인,협조20인)', label: '표준서식(결재5인,협조20인)' },
+  { id: '표준서식(결재8인,협조8인)', label: '표준서식(결재8인,협조8인)' },
+  { id: '표준서식(결재8인,협조12인)', label: '표준서식(결재8인,협조12인)' },
+  { id: '간이서식(결재4인,협조4인)', label: '간이서식(결재4인,협조4인)' },
+  { id: '간이서식(결재5인,협조10인)', label: '간이서식(결재5인,협조10인)' },
+];
+
 const DEFAULT_DOC_MAKER_STATE = {
   profile: {
     schoolName: '○○고등학교',
@@ -222,6 +234,7 @@ const DEFAULT_DOC_MAKER_STATE = {
   },
   geminiApiKey: '',
   geminiModel: 'auto',
+  edufineFormName: '표준서식(결재4인,협조4인)',
   savedTemplates: [],
   recentDocs: [],
 };
@@ -265,6 +278,7 @@ module.exports = {
   DOC_TYPES,
   BUILTIN_PRESETS,
   COMMON_PHRASES,
+  EDUFINE_STANDARD_FORMS,
   DEFAULT_DOC_MAKER_STATE,
   numberToKoreanCurrency,
 };

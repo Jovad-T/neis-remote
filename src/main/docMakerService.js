@@ -264,6 +264,38 @@ function buildAiPrompt({ docType, prompt, profile, currentData, mode }) {
   const schoolInfo = `학교명: ${(profile && profile.schoolName) || '○○고등학교'}, 부서: ${(profile && profile.department) || '교무기획부'}`;
 
   if (mode === 'chat') {
+    if (docType === 'pumui') {
+      return [
+        '당신은 대한민국 학교 교직원의 K-에듀파인 학교회계 지출품의서를 대화로 수정해 주는 행정 전문가입니다.',
+        `[${schoolInfo}]`,
+        '현재 지출품의 JSON 데이터를 바탕으로 사용자의 수정 요청을 정확히 반영하세요.',
+        '- qty, unitPrice는 반드시 숫자(Number)로 유지하세요.',
+        '- dueDate는 YYYY-MM-DD 형식(비어 있으면 빈 문자열)으로 유지하세요.',
+        '- 반드시 아래 순수 JSON 객체만 출력하세요 (코드펜스 금지):',
+        '{"title":"지출품의 제목","budgetCode":"예산과목","reason":"지출 사유","dueDate":"YYYY-MM-DD","vatIncluded":true,"items":[{"name":"품목명","spec":"규격","unit":"개","qty":1,"unitPrice":10000,"note":"비고"}],"note":"비고","reply":"사용자에게 보여줄 1줄 수정 완료 안내"}',
+        '',
+        `[현재 지출품의 JSON]\n${JSON.stringify(currentData || {}, null, 2)}`,
+        '',
+        `[사용자 수정 요청]\n${String(prompt || '')}`,
+      ].join('\n');
+    }
+
+    if (docType === 'plan') {
+      return [
+        '당신은 대한민국 학교 교직원의 행사·교육활동 계획서 및 결과보고서를 대화로 수정해 주는 행정 전문가입니다.',
+        `[${schoolInfo}]`,
+        '현재 계획서/결과보고서 JSON 데이터를 바탕으로 사용자의 수정 요청을 정확히 반영하세요.',
+        '- 날짜 표기는 "2026. 12. 18.(금)" 형식을 지키세요.',
+        '- schedule은 [{"time":"시간/차시","content":"세부 내용","owner":"담당"}] 배열 구조를 유지하세요.',
+        '- 반드시 아래 순수 JSON 객체만 출력하세요 (코드펜스 금지):',
+        '{"subMode":"plan 또는 report","title":"제목","purpose":"추진 목적","period":"일시/기간","place":"장소","target":"대상","schedule":[{"time":"시간/차시","content":"세부 내용","owner":"담당"}],"budgetSummary":"예산 요약","effectOrResult":"기대효과 또는 추진 결과","nextSteps":"향후 계획 또는 개선점","reply":"사용자에게 보여줄 1줄 수정 완료 안내"}',
+        '',
+        `[현재 계획서/결과보고서 JSON]\n${JSON.stringify(currentData || {}, null, 2)}`,
+        '',
+        `[사용자 수정 요청]\n${String(prompt || '')}`,
+      ].join('\n');
+    }
+
     return [
       '당신은 대한민국 학교 교직원의 K-에듀파인 공문/품의 문서를 대화로 수정해 주는 행정 전문가입니다.',
       `[${schoolInfo}]`,
@@ -508,4 +540,7 @@ module.exports = {
   buildDocxBuffer,
   listGeminiModels,
   generateAiDraft,
+  createZipBuffer,
+  escXml,
+  extractJsonObject,
 };

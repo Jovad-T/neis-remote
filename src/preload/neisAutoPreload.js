@@ -1,0 +1,29 @@
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('neisAutoApi', {
+  getInitData: () => ipcRenderer.invoke('neisAuto:init'),
+  saveState: (patch) => ipcRenderer.invoke('neisAuto:save', patch),
+  importFile: () => ipcRenderer.invoke('neisAuto:importFile'),
+  exportCsv: (payload) => ipcRenderer.invoke('neisAuto:exportCsv', payload),
+  copyText: (text) => ipcRenderer.invoke('neisAuto:copyText', text),
+  navigateMenu: (payload) => ipcRenderer.invoke('neisAuto:navigateMenu', payload),
+  readRoster: (payload) => ipcRenderer.invoke('neisAuto:readRoster', payload),
+  readActivityDates: (payload) => ipcRenderer.invoke('neisAuto:readActivityDates', payload),
+  selectActivityDate: (payload) => ipcRenderer.invoke('neisAuto:selectActivityDate', payload),
+  clickSubTab: (payload) => ipcRenderer.invoke('neisAuto:clickSubTab', payload),
+  prepareScreen: (payload) => ipcRenderer.invoke('neisAuto:prepareScreen', payload),
+  restoreToolTab: () => ipcRenderer.invoke('neisAuto:restoreToolTab'),
+  fillOne: (payload) => ipcRenderer.invoke('neisAuto:fillOne', payload),
+  runBatch: (payload) => ipcRenderer.invoke('neisAuto:runBatch', payload),
+  stopBatch: () => ipcRenderer.invoke('neisAuto:stopBatch'),
+  runAudit: (payload) => ipcRenderer.invoke('neisAuto:runAudit', payload),
+  autoFixTypos: (payload) => ipcRenderer.invoke('neisAuto:autoFixTypos', payload),
+  exportAuditCsv: (payload) => ipcRenderer.invoke('neisAuto:exportAuditCsv', payload),
+  generateAi: (req) => ipcRenderer.invoke('neisAuto:ai', req),
+  listModels: (payload) => ipcRenderer.invoke('neisAuto:listModels', payload),
+  onProgress: (callback) => {
+    const handler = (_event, info) => callback(info);
+    ipcRenderer.on('neisAuto:progress', handler);
+    return () => ipcRenderer.removeListener('neisAuto:progress', handler);
+  },
+});
