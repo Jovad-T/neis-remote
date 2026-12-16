@@ -7,7 +7,7 @@ const fs = require('fs');
 const path = require('path');
 const { readZipEntries } = require('./noticeTemplateService');
 const { listGeminiModels, extractJsonObject } = require('./docMakerService');
-const { calcNeisBytes } = require('../data/neisAutoDefaults');
+const { calcNeisBytes, parseStudentIdParts, formatStudentNo } = require('../data/neisAutoDefaults');
 
 function decodeXmlEntities(s) {
   return String(s || '')
@@ -151,14 +151,18 @@ function parseDelimitedText(rawText, forceDelimiter = null) {
 }
 
 /**
- * 2차원 행 배열 → 학생 명렬 객체 [{ no, name, keywords, text, date }] 스마트 매핑
+ * 2차원 행 배열 → 학생 명렬 객체 [{ grade, classNo, no, name, keywords, text, date }] 스마트 매핑
+ * - 동아리/혼합 학급용 [학년 | 반 | 번호 | 성명 ...] 및 결합 학번(1-3-4, 1학년 3반 4번, 10304) 자동 파싱 지원
  */
 function mapRowsToStudents(rows) {
   if (!Array.isArray(rows) || rows.length === 0) return [];
 
   const first = rows[0].map((c) => String(c || '').replace(/\s+/g, '').toLowerCase());
-  const looksLikeHeader = first.some((h) => /^(?:번호|번|순번|학번|성명|이름|학생명|키워드|메모|내용|세특|특기사항|행동특성|누가기록|일자|날짜)/.test(h));
+  const looksLikeHeader = first.some((h) => /^(?:학년|반|학급|반명|번호|번|순번|학번|성명|이름|학생명|키워드|메모|내용|세특|특기사항|행동특성|누가기록|일자|날짜)/.test(h));
 
+  let gradeIdx = -1;
+  let classIdx = -1;
+  let gradeClassIdx = -1;
   let noIdx = -1;
   let nameIdx = -1;
   let kwIdx = -1;
@@ -169,7 +173,10 @@ function mapRowsToStudents(rows) {
   if (looksLikeHeader) {
     startRow = 1;
     first.forEach((h, idx) => {
-      if (noIdx === -1 && /번호|순번|학번|^번$/.test(h)) noIdx = idx;
+      if (gradeIdx === -1 && /^(?:학생)?학년$/.test(h)) gradeIdx = idx;
+      else if (classIdx === -1 && /^(?:반|학급|반명|학급명|소속반)$/.test(h)) classIdx = idx;
+      else if (gradeClassIdx === -1 && /^학년[/·-]?반$/.test(h)) gradeClassIdx = idx;
+      else if (noIdx === -1 && /번호|순번|학번|^번$/.test(h)) noIdx = idx;
       else if (nameIdx === -1 && /성명|이름|학생명/.test(h)) nameIdx = idx;
       else if (kwIdx === -1 && /키워드|메모|관찰|요약/.test(h)) kwIdx = idx;
       else if (dateIdx === -1 && /일자|날짜|일시/.test(h)) dateIdx = idx;
@@ -177,42 +184,85 @@ function mapRowsToStudents(rows) {
     });
   } else {
     // 헤더가 없을 때 열 개수·패턴 자동 추정
-    const colCount = Math.max(...rows.slice(0, 10).map((r) => r.length));
-    const col0MostlyNum = rows.slice(0, 10).filter((r) => /^\d{1,4}$/.test(String(r[0] || '').trim())).length >= Math.ceil(Math.min(rows.length, 10) * 0.6);
-    if (col0MostlyNum) {
-      noIdx = 0;
-      if (colCount >= 4) {
-        nameIdx = 1;
-        kwIdx = 2;
-        textIdx = 3;
-      } else if (colCount === 3) {
-        nameIdx = 1;
+    const sample = rows.slice(0, 10);
+    const colCount = Math.max(...sample.map((r) => r.length));
+    const threshold = Math.ceil(sample.length * 0.6);
+    const isGradeVal = (v) => /^[1-6](?:학년)?$/.test(String(v || '').trim());
+    const isClassVal = (v) => /^\d{1,2}반?$/.test(String(v || '').trim());
+    const isNoVal = (v) => /^\d{1,3}번?$/.test(String(v || '').trim());
+    const isKoNameVal = (v) => /^[가-힣]{2,5}$/.test(String(v || '').trim());
+    const isCombinedIdVal = (v) => {
+      const s = String(v || '').trim();
+      return /^\d{1,5}$/.test(s)
+        || /^[1-9]\s*[-/.·]\s*\d{1,2}\s*[-/.·\s]\s*\d{1,3}번?$/.test(s)
+        || /^\d{1,2}\s*학년\s*\d{1,2}\s*반\s*\d{1,3}\s*번?$/.test(s);
+    };
+
+    // [학년, 반, 번호, 성명, ...] 패턴 우선 감지 (동아리 엑셀 복붙)
+    const looksLikeGradeClassNoName = colCount >= 4
+      && sample.filter((r) => isGradeVal(r[0]) && isClassVal(r[1]) && isNoVal(r[2]) && isKoNameVal(r[3])).length >= threshold;
+
+    if (looksLikeGradeClassNoName) {
+      gradeIdx = 0;
+      classIdx = 1;
+      noIdx = 2;
+      nameIdx = 3;
+      if (colCount >= 6) {
+        kwIdx = 4;
+        textIdx = 5;
+      } else if (colCount === 5) {
+        textIdx = 4;
+      }
+    } else {
+      const col0MostlyId = sample.filter((r) => isCombinedIdVal(r[0])).length >= threshold;
+      if (col0MostlyId) {
+        noIdx = 0;
+        if (colCount >= 4) {
+          nameIdx = 1;
+          kwIdx = 2;
+          textIdx = 3;
+        } else if (colCount === 3) {
+          nameIdx = 1;
+          textIdx = 2;
+        } else if (colCount === 2) {
+          nameIdx = 1;
+        }
+      } else if (colCount >= 3) {
+        nameIdx = 0;
+        kwIdx = 1;
         textIdx = 2;
       } else if (colCount === 2) {
-        nameIdx = 1;
+        nameIdx = 0;
+        textIdx = 1;
+      } else {
+        textIdx = 0;
       }
-    } else if (colCount >= 3) {
-      nameIdx = 0;
-      kwIdx = 1;
-      textIdx = 2;
-    } else if (colCount === 2) {
-      nameIdx = 0;
-      textIdx = 1;
-    } else {
-      textIdx = 0;
     }
   }
 
   const out = [];
   for (let i = startRow; i < rows.length; i++) {
     const r = rows[i];
-    const no = noIdx >= 0 ? String(r[noIdx] || '').trim() : String(out.length + 1);
+    const rawGrade = gradeIdx >= 0 ? String(r[gradeIdx] || '').trim() : '';
+    const rawClass = gradeClassIdx >= 0
+      ? String(r[gradeClassIdx] || '').trim()
+      : (classIdx >= 0 ? String(r[classIdx] || '').trim() : '');
+    const rawNo = noIdx >= 0 ? String(r[noIdx] || '').trim() : '';
+    const idParts = parseStudentIdParts(rawNo, rawGrade, rawClass);
     const name = nameIdx >= 0 ? String(r[nameIdx] || '').trim() : '';
     const keywords = kwIdx >= 0 ? String(r[kwIdx] || '').trim() : '';
     const text = textIdx >= 0 ? String(r[textIdx] || '').trim() : '';
     const date = dateIdx >= 0 ? String(r[dateIdx] || '').trim() : '';
     if (!name && !keywords && !text) continue;
-    out.push({ no: no || String(out.length + 1), name, keywords, text, date });
+    out.push({
+      grade: idParts.grade,
+      classNo: idParts.classNo,
+      no: idParts.no || String(out.length + 1),
+      name,
+      keywords,
+      text,
+      date,
+    });
   }
   return out;
 }
@@ -248,10 +298,14 @@ function buildCsvBuffer(students = []) {
     if (/[",\r\n]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
     return s;
   };
-  const lines = ['번호,성명,키워드,입력내용,바이트,날짜'];
+  const hasGradeClass = students.some((st) => st && (st.grade || st.classNo));
+  const lines = [hasGradeClass ? '학년,반,번호,성명,키워드,입력내용,바이트,날짜' : '번호,성명,키워드,입력내용,바이트,날짜'];
   for (const st of students) {
+    const cols = hasGradeClass
+      ? [esc(st.grade || ''), esc(st.classNo || ''), esc(st.no || '')]
+      : [esc(st.no || '')];
     lines.push([
-      esc(st.no || ''),
+      ...cols,
       esc(st.name || ''),
       esc(st.keywords || ''),
       esc(st.text || ''),
@@ -282,7 +336,7 @@ function buildAuditReportCsvBuffer(auditItems = []) {
     const tips = (it.issues || []).map((x) => x.tip || '').join(' / ');
     lines.push([
       esc(it.modeFullName || it.modeName || ''),
-      esc(it.no || ''),
+      esc(formatStudentNo(it)),
       esc(it.name || ''),
       esc(status),
       esc(it.bytes || 0),

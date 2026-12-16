@@ -3377,6 +3377,7 @@ function registerIpcHandlers() {
       const modeMeta = NEIS_MODES.find((m) => m.id === modeId) || null;
       const res = await readNeisRosterFromView(neisTab.view.webContents, {
         mode: modeId,
+        subArea,
         columnHints: modeMeta ? modeMeta.columnHints : [],
         fastCprOnly: false,
       });
@@ -3432,6 +3433,7 @@ function registerIpcHandlers() {
       const modeMeta = NEIS_MODES.find((m) => m.id === modeId) || null;
       let res = await readNeisRosterFromView(neisTab.view.webContents, {
         mode: modeId,
+        subArea,
         columnHints: modeMeta ? modeMeta.columnHints : [],
         fastCprOnly: Boolean(payload && payload.fastCprOnly),
       });
@@ -3453,6 +3455,7 @@ function registerIpcHandlers() {
           }
           res = await readNeisRosterFromView(neisTab.view.webContents, {
             mode: modeId,
+            subArea,
             columnHints: modeMeta ? modeMeta.columnHints : [],
             fastCprOnly: false,
           });
@@ -3709,13 +3712,13 @@ function registerIpcHandlers() {
       else if (res.status === 'skipped_non_empty') summary.skipped++;
       else summary.failed++;
 
-      summary.details.push({ no: st.no, name: st.name, ...res });
+      summary.details.push({ grade: st.grade || '', classNo: st.classNo || '', no: st.no, name: st.name, ...res });
       try {
         if (!event.sender.isDestroyed()) {
           event.sender.send('neisAuto:progress', {
             current: i + 1,
             total: targets.length,
-            student: { no: st.no, name: st.name },
+            student: { grade: st.grade || '', classNo: st.classNo || '', no: st.no, name: st.name },
             status: res.status,
             filled: summary.filled,
             skipped: summary.skipped,

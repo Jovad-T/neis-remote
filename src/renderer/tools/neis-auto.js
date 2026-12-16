@@ -74,6 +74,167 @@
       .replace(/"/g, '&quot;');
   }
 
+  // ==================== 학년 · 반 · 번호 파싱 및 표시 유틸 ====================
+  function normalizeGradeToken(raw) {
+    const s = String(raw ?? '').trim().replace(/학년$/g, '').trim();
+    const m = s.match(/^0*([1-9])$/);
+    return m ? m[1] : '';
+  }
+
+  function normalizeClassToken(raw) {
+    const s = String(raw ?? '').trim().replace(/(?:반|학급)$/g, '').trim();
+    if (!s) return '';
+    if (/^\d+$/.test(s)) {
+      const n = parseInt(s, 10);
+      return n >= 1 && n <= 99 ? String(n) : '';
+    }
+    return s.length <= 4 ? s : '';
+  }
+
+  function normalizeNoToken(raw) {
+    const s = String(raw ?? '').trim().replace(/번$/g, '').trim();
+    const m = s.match(/^0*(\d{1,3})$/);
+    return m ? String(parseInt(m[1], 10)) : s.replace(/[^0-9]/g, '');
+  }
+
+  function parseStudentIdParts(rawNo = '', rawGrade = '', rawClassNo = '') {
+    let grade = normalizeGradeToken(rawGrade);
+    let classNo = normalizeClassToken(rawClassNo);
+    if (!grade && rawClassNo) {
+      const gcStr = String(rawClassNo).trim();
+      const mGcKo = gcStr.match(/^(\d{1,2})\s*학년\s*([0-9가-힣A-Za-z]{1,4})\s*반?$/);
+      const mGcDash = gcStr.match(/^([1-9])\s*[-/.·]\s*(\d{1,2})$/);
+      if (mGcKo) { grade = normalizeGradeToken(mGcKo[1]); classNo = normalizeClassToken(mGcKo[2]); }
+      else if (mGcDash) { grade = normalizeGradeToken(mGcDash[1]); classNo = normalizeClassToken(mGcDash[2]); }
+    }
+    let no = '';
+    const ns = String(rawNo ?? '').trim();
+    if (ns) {
+      const mKo = ns.match(/^(\d{1,2})\s*학년\s*([0-9가-힣A-Za-z]{1,4})\s*반\s*(\d{1,3})\s*번?$/);
+      const mDash = ns.match(/^([1-9])\s*[-/.·]\s*([0-9가-힣A-Za-z]{1,4})\s*[-/.·\s]\s*(\d{1,3})\s*번?$/);
+      const mClsNo = ns.match(/^([0-9가-힣A-Za-z]{1,4})\s*반\s*(\d{1,3})\s*번?$/);
+      const m5 = (!grade && !classNo) ? ns.match(/^([1-6])(\d{2})(\d{2})$/) : null;
+      const m4 = (!grade && !classNo) ? ns.match(/^([1-6])([1-9])(\d{2})$/) : null;
+      if (mKo) {
+        if (!grade) grade = normalizeGradeToken(mKo[1]);
+        if (!classNo) classNo = normalizeClassToken(mKo[2]);
+        no = normalizeNoToken(mKo[3]);
+      } else if (mDash) {
+        if (!grade) grade = normalizeGradeToken(mDash[1]);
+        if (!classNo) classNo = normalizeClassToken(mDash[2]);
+        no = normalizeNoToken(mDash[3]);
+      } else if (mClsNo) {
+        if (!classNo) classNo = normalizeClassToken(mClsNo[1]);
+        no = normalizeNoToken(mClsNo[2]);
+      } else if (m5 && parseInt(m5[2], 10) >= 1 && parseInt(m5[2], 10) <= 30 && parseInt(m5[3], 10) >= 1 && parseInt(m5[3], 10) <= 60) {
+        grade = m5[1];
+        classNo = String(parseInt(m5[2], 10));
+        no = String(parseInt(m5[3], 10));
+      } else if (m4 && parseInt(m4[3], 10) >= 1 && parseInt(m4[3], 10) <= 60) {
+        grade = m4[1];
+        classNo = m4[2];
+        no = String(parseInt(m4[3], 10));
+      } else {
+        no = normalizeNoToken(ns);
+      }
+    }
+    return { grade, classNo, no };
+  }
+
+  function formatStudentNo(st) {
+    if (!st) return '';
+    const { grade, classNo, no } = parseStudentIdParts(st.no, st.grade, st.classNo);
+    if (grade && classNo && no) return `${grade}-${classNo}-${no}`;
+    if (grade && classNo) return `${grade}-${classNo}`;
+    if (classNo && no) return `${classNo}-${no}`;
+    if (grade && no) return `${grade}-${no}`;
+    return no || String(st.no || '').trim();
+  }
+
+  function formatStudentNoTitle(st) {
+    if (!st) return '';
+    const { grade, classNo, no } = parseStudentIdParts(st.no, st.grade, st.classNo);
+    const parts = [];
+    if (grade) parts.push(`${grade}학년`);
+    if (classNo) parts.push(`${classNo}반`);
+    if (no) parts.push(`${no}번`);
+    return parts.join(' ');
+  }
+
+  function formatStudentLabel(st) {
+    if (!st) return '이름없음';
+    const { grade, classNo, no } = parseStudentIdParts(st.no, st.grade, st.classNo);
+    const name = String(st.name || '').trim() || '이름없음';
+    if (grade && classNo) return `${grade}-${classNo}-${no || '?'} ${name}`;
+    if (classNo) return `${classNo}반 ${no ? `${no}번 ` : ''}${name}`;
+    return `${no ? `${no}번 ` : ''}${name}`;
+  }
+
+  function isClubContext() {
+    return (activeMode === 'creative' || activeMode === 'creativeNuga') && (persisted.creativeSubArea || 'auto') === 'club';
+  }
+
+  function hasGradeClassInfo(rows = []) {
+    return Array.isArray(rows) && rows.some((r) => {
+      if (!r) return false;
+      const p = parseStudentIdParts(r.no, r.grade, r.classNo);
+      return Boolean(p.grade || p.classNo);
+    });
+  }
+
+  function applyTypedNoToStudent(st, rawVal) {
+    if (!st) return;
+    const trimmed = String(rawVal ?? '').trim();
+    if (!trimmed) {
+      st.grade = '';
+      st.classNo = '';
+      st.no = '';
+      return;
+    }
+    const p = parseStudentIdParts(trimmed, '', '');
+    st.grade = p.grade;
+    st.classNo = p.classNo;
+    st.no = p.no || trimmed;
+  }
+
+  function findPreviousStudentMatch(prevList, inc) {
+    if (!Array.isArray(prevList) || prevList.length === 0 || !inc) return null;
+    const p = parseStudentIdParts(inc.no, inc.grade, inc.classNo);
+    const nm = String(inc.name || '').trim();
+    if (!nm) return null;
+    // 1순위: 학년+반+번호+성명 완전 일치
+    if (p.grade || p.classNo) {
+      const exact = prevList.find((s) => {
+        const sp = parseStudentIdParts(s.no, s.grade, s.classNo);
+        return String(s.name || '').trim() === nm
+          && sp.grade === p.grade
+          && sp.classNo === p.classNo
+          && (!p.no || !sp.no || sp.no === p.no);
+      });
+      if (exact) return exact;
+    }
+    // 2순위: 번호+성명 일치 (학년/반이 상충하지 않을 때)
+    if (p.no) {
+      const byNoNm = prevList.find((s) => {
+        const sp = parseStudentIdParts(s.no, s.grade, s.classNo);
+        if (String(s.name || '').trim() !== nm) return false;
+        if (p.grade && sp.grade && p.grade !== sp.grade) return false;
+        if (p.classNo && sp.classNo && p.classNo !== sp.classNo) return false;
+        return sp.no === p.no;
+      });
+      if (byNoNm) return byNoNm;
+    }
+    // 3순위: 기존 구버전 데이터(grade/classNo 없음) 호환용 성명 단일 일치
+    const sameNameList = prevList.filter((s) => {
+      const sp = parseStudentIdParts(s.no, s.grade, s.classNo);
+      if (String(s.name || '').trim() !== nm) return false;
+      if (p.grade && sp.grade && p.grade !== sp.grade) return false;
+      if (p.classNo && sp.classNo && p.classNo !== sp.classNo) return false;
+      return true;
+    });
+    return sameNameList.length === 1 ? sameNameList[0] : null;
+  }
+
   function getActiveModeMeta() {
     return modes.find((m) => m.id === activeMode) || modes[0] || { id: 'setuk', name: '과목별 세특', maxBytes: 1500, desc: '' };
   }
@@ -684,42 +845,79 @@
     if (rows.length === 0) return [];
 
     const first = rows[0].map((c) => c.replace(/\s+/g, '').toLowerCase());
-    const hasHeader = first.some((h) => /^(?:번호|번|순번|학번|성명|이름|키워드|메모|내용|세특|특기사항|행동특성|누가기록)/.test(h));
+    const hasHeader = first.some((h) => /^(?:학년|반|학급|반명|번호|번|순번|학번|성명|이름|학생명|키워드|메모|내용|세특|특기사항|행동특성|누가기록)/.test(h));
+    let gradeIdx = -1; let classIdx = -1; let gradeClassIdx = -1;
     let noIdx = -1; let nameIdx = -1; let kwIdx = -1; let textIdx = -1; let dateIdx = -1;
     let startRow = 0;
 
     if (hasHeader) {
       startRow = 1;
       first.forEach((h, idx) => {
-        if (noIdx === -1 && /번호|순번|학번|^번$/.test(h)) noIdx = idx;
+        if (gradeIdx === -1 && /^(?:학생)?학년$/.test(h)) gradeIdx = idx;
+        else if (classIdx === -1 && /^(?:반|학급|반명|학급명|소속반)$/.test(h)) classIdx = idx;
+        else if (gradeClassIdx === -1 && /^학년[/·-]?반$/.test(h)) gradeClassIdx = idx;
+        else if (noIdx === -1 && /번호|순번|학번|^번$/.test(h)) noIdx = idx;
         else if (nameIdx === -1 && /성명|이름|학생명/.test(h)) nameIdx = idx;
         else if (kwIdx === -1 && /키워드|메모|관찰/.test(h)) kwIdx = idx;
         else if (dateIdx === -1 && /일자|날짜/.test(h)) dateIdx = idx;
         else if (textIdx === -1 && /내용|세특|특기|행동|종합|창체|누가|기록|문구/.test(h)) textIdx = idx;
       });
     } else {
-      const maxCols = Math.max(...rows.slice(0, 10).map((r) => r.length));
-      const col0Num = rows.slice(0, 10).filter((r) => /^\d{1,4}$/.test(r[0] || '')).length >= Math.ceil(Math.min(rows.length, 10) * 0.6);
-      if (col0Num) {
-        noIdx = 0;
-        if (maxCols >= 4) { nameIdx = 1; kwIdx = 2; textIdx = 3; }
-        else if (maxCols === 3) { nameIdx = 1; textIdx = 2; }
-        else { nameIdx = 1; }
-      } else if (maxCols >= 3) { nameIdx = 0; kwIdx = 1; textIdx = 2; }
-      else if (maxCols === 2) { nameIdx = 0; textIdx = 1; }
-      else { textIdx = 0; }
+      const sample = rows.slice(0, 10);
+      const maxCols = Math.max(...sample.map((r) => r.length));
+      const threshold = Math.ceil(sample.length * 0.6);
+      const isGradeVal = (v) => /^[1-6](?:학년)?$/.test(String(v || '').trim());
+      const isClassVal = (v) => /^\d{1,2}반?$/.test(String(v || '').trim());
+      const isNoVal = (v) => /^\d{1,3}번?$/.test(String(v || '').trim());
+      const isKoNameVal = (v) => /^[가-힣]{2,5}$/.test(String(v || '').trim());
+      const isCombinedIdVal = (v) => {
+        const s = String(v || '').trim();
+        return /^\d{1,5}$/.test(s)
+          || /^[1-9]\s*[-/.·]\s*\d{1,2}\s*[-/.·\s]\s*\d{1,3}번?$/.test(s)
+          || /^\d{1,2}\s*학년\s*\d{1,2}\s*반\s*\d{1,3}\s*번?$/.test(s);
+      };
+
+      const looksLikeGradeClassNoName = maxCols >= 4
+        && sample.filter((r) => isGradeVal(r[0]) && isClassVal(r[1]) && isNoVal(r[2]) && isKoNameVal(r[3])).length >= threshold;
+
+      if (looksLikeGradeClassNoName) {
+        gradeIdx = 0; classIdx = 1; noIdx = 2; nameIdx = 3;
+        if (maxCols >= 6) { kwIdx = 4; textIdx = 5; }
+        else if (maxCols === 5) { textIdx = 4; }
+      } else {
+        const col0Id = sample.filter((r) => isCombinedIdVal(r[0])).length >= threshold;
+        if (col0Id) {
+          noIdx = 0;
+          if (maxCols >= 4) { nameIdx = 1; kwIdx = 2; textIdx = 3; }
+          else if (maxCols === 3) { nameIdx = 1; textIdx = 2; }
+          else { nameIdx = 1; }
+        } else if (maxCols >= 3) { nameIdx = 0; kwIdx = 1; textIdx = 2; }
+        else if (maxCols === 2) { nameIdx = 0; textIdx = 1; }
+        else { textIdx = 0; }
+      }
     }
 
     const out = [];
     for (let i = startRow; i < rows.length; i++) {
       const r = rows[i];
-      const no = noIdx >= 0 ? (r[noIdx] || '') : String(out.length + 1);
+      const rawGrade = gradeIdx >= 0 ? (r[gradeIdx] || '') : '';
+      const rawClass = gradeClassIdx >= 0 ? (r[gradeClassIdx] || '') : (classIdx >= 0 ? (r[classIdx] || '') : '');
+      const rawNo = noIdx >= 0 ? (r[noIdx] || '') : '';
+      const idParts = parseStudentIdParts(rawNo, rawGrade, rawClass);
       const name = nameIdx >= 0 ? (r[nameIdx] || '') : '';
       const keywords = kwIdx >= 0 ? (r[kwIdx] || '') : '';
       const val = textIdx >= 0 ? (r[textIdx] || '') : '';
       const date = dateIdx >= 0 ? (r[dateIdx] || '') : '';
       if (!name && !keywords && !val) continue;
-      out.push({ no: no || String(out.length + 1), name, keywords, text: val, date });
+      out.push({
+        grade: idParts.grade,
+        classNo: idParts.classNo,
+        no: idParts.no || String(out.length + 1),
+        name,
+        keywords,
+        text: val,
+        date,
+      });
     }
     return out;
   }
@@ -1003,7 +1201,7 @@
         const overByte = it.bytes > it.maxBytes;
         tr.innerHTML = `
           <td><span class="mode-pill ${grp.meta.cls}">${escHtml(it.modeName)}</span></td>
-          <td><span class="stu-name-cell"><strong>${escHtml(it.no ? `${it.no}번 ` : '')}${escHtml(it.name || '이름없음')}</strong>${renderStatusBadge(it.status)}</span></td>
+          <td><span class="stu-name-cell"><strong title="${escHtml(formatStudentNoTitle(it))}">${escHtml(formatStudentLabel(it))}</strong>${renderStatusBadge(it.status)}</span></td>
           <td>${statusBadge}</td>
           <td><div class="issue-tag-wrap">${issueTags}</div></td>
           <td style="font-size:11px;font-weight:700;color:${overByte ? '#dc2626' : '#475569'};">${it.bytes}/${it.maxBytes}B</td>
@@ -1047,7 +1245,7 @@
     }
 
     const stSuffix = item.status ? ` · ${item.status}` : '';
-    $('adStudentBadge').textContent = `[${item.modeName}] ${item.no ? `${item.no}번 ` : ''}${item.name || '이름없음'}${stSuffix}`;
+    $('adStudentBadge').textContent = `[${item.modeName}] ${formatStudentLabel(item)}${stSuffix}`;
     $('adBytePill').textContent = `${item.bytes.toLocaleString('ko-KR')} / ${item.maxBytes.toLocaleString('ko-KR')} B`;
     $('adBytePill').style.color = item.bytes > item.maxBytes ? '#dc2626' : '';
     $('adHighlightPreview').innerHTML = buildHighlightedHtml(item.text, item.issues);
@@ -1179,6 +1377,12 @@
   function renderRosterTable() {
     const rows = getRows();
     const tbody = $('rosterTbody');
+    const showGradeClass = isClubContext() || hasGradeClassInfo(rows);
+    const thNo = $('thNoCol');
+    if (thNo) {
+      thNo.textContent = showGradeClass ? '학년·반·번호' : '번호';
+      thNo.style.width = showGradeClass ? '76px' : '46px';
+    }
     tbody.innerHTML = '';
 
     if (rows.length === 0) {
@@ -1202,9 +1406,12 @@
           ? `<span class="b-chip warn">주의 ${a.warnCount}</span>`
           : (a.bytes > 0 ? '<span class="b-chip ok">✓ 통과</span>' : '<span class="b-chip muted">미작성</span>'));
 
+      const displayNo = formatStudentNo(st);
+      const noTitle = formatStudentNoTitle(st) || '학년-반-번호 (예: 1-3-4)';
+
       tr.innerHTML = `
         <td style="text-align:center;"><input type="checkbox" class="row-chk" data-idx="${idx}"${checkedSet.has(idx) ? ' checked' : ''} /></td>
-        <td><input type="text" class="cell-input no" data-field="no" data-idx="${idx}" value="${escHtml(st.no)}" /></td>
+        <td><input type="text" class="cell-input no${showGradeClass ? ' wide' : ''}" data-field="no" data-idx="${idx}" value="${escHtml(displayNo)}" title="${escHtml(noTitle)}" placeholder="${showGradeClass ? '1-3-4' : '번호'}" /></td>
         <td><div class="stu-name-cell"><input type="text" class="cell-input name" data-field="name" data-idx="${idx}" value="${escHtml(st.name)}" placeholder="이름" />${renderStatusBadge(st.status)}</div></td>
         <td><input type="text" class="cell-input" data-field="keywords" data-idx="${idx}" value="${escHtml(st.keywords)}" placeholder="관찰 키워드" /></td>
         <td><div class="preview-snippet${st.text ? '' : ' empty'}">${escHtml(st.text || '클릭해서 작성하거나 AI 생성')}</div></td>
@@ -1231,7 +1438,11 @@
 
       tr.querySelectorAll('.cell-input').forEach((inp) => {
         inp.addEventListener('input', () => {
-          rows[idx][inp.dataset.field] = inp.value;
+          if (inp.dataset.field === 'no') {
+            applyTypedNoToStudent(rows[idx], inp.value);
+          } else {
+            rows[idx][inp.dataset.field] = inp.value;
+          }
           if (idx === selectedIdx) renderDetailPanel(inp.dataset.field);
           scheduleSave();
         });
@@ -1270,8 +1481,13 @@
     $('edKeywords').disabled = !hasStudent;
     $('edText').disabled = !hasStudent;
 
+    const showGradeClass = isClubContext() || hasGradeClassInfo(rows);
+    $('edNo').classList.toggle('wide', showGradeClass);
+    $('edNo').placeholder = showGradeClass ? '1-3-4' : '번호';
+
     if (!st) {
       $('edNo').value = '';
+      $('edNo').title = '';
       $('edName').value = '';
       $('edDate').value = '';
       $('edKeywords').value = '';
@@ -1280,7 +1496,8 @@
       return;
     }
 
-    if (skipField !== 'no') $('edNo').value = st.no || '';
+    if (skipField !== 'no') $('edNo').value = formatStudentNo(st);
+    $('edNo').title = formatStudentNoTitle(st) || '학년-반-번호 (예: 1-3-4)';
     if (skipField !== 'name') $('edName').value = st.name || '';
     if (skipField !== 'date') $('edDate').value = st.date || '';
     if (skipField !== 'keywords') $('edKeywords').value = st.keywords || '';
@@ -1442,11 +1659,12 @@
       setRows(incoming);
     } else {
       const cur = getRows();
-      const byName = new Map(cur.map((s) => [(s.name || '').trim(), s]));
       incoming.forEach((inc) => {
-        const key = (inc.name || '').trim();
-        if (key && byName.has(key)) {
-          const target = byName.get(key);
+        const target = findPreviousStudentMatch(cur, inc);
+        if (target) {
+          if (inc.grade) target.grade = inc.grade;
+          if (inc.classNo) target.classNo = inc.classNo;
+          if (inc.no) target.no = inc.no;
           if (inc.keywords) target.keywords = inc.keywords;
           if (inc.text) target.text = inc.text;
           if (inc.date) target.date = inc.date;
@@ -1504,7 +1722,12 @@
         const rows = getRows();
         const st = rows[selectedIdx];
         if (!st) return;
-        st[field] = $(elId).value;
+        if (field === 'no') {
+          applyTypedNoToStudent(st, $(elId).value);
+          $('edNo').title = formatStudentNoTitle(st) || '학년-반-번호 (예: 1-3-4)';
+        } else {
+          st[field] = $(elId).value;
+        }
         updateByteAndAudit(st);
         renderRosterTable();
         scheduleSave();
@@ -1673,10 +1896,12 @@
           applyFilterGroupsFromNeis(res.filterGroups, activeMode, subArea);
         }
         if (res && res.ok && Array.isArray(res.students) && res.students.length > 0) {
-          const prevByName = new Map(getRows().map((s) => [String(s.name || '').trim(), s]));
+          const prevList = getRows();
           const synced = res.students.map((inc) => {
-            const prev = prevByName.get(String(inc.name || '').trim());
+            const prev = findPreviousStudentMatch(prevList, inc);
             return {
+              grade: String(inc.grade || (prev && prev.grade) || ''),
+              classNo: String(inc.classNo || (prev && prev.classNo) || ''),
               no: String(inc.no || ''),
               name: String(inc.name || ''),
               status: inc.status ? String(inc.status) : ((prev && prev.status) ? prev.status : ''),
@@ -1755,10 +1980,11 @@
           if (res && res.ok && Array.isArray(res.students) && res.students.length > 0) {
             const scopedKey = `${baseKey}::${item.label}`;
             const prevArr = (persisted.datasets && Array.isArray(persisted.datasets[scopedKey])) ? persisted.datasets[scopedKey] : [];
-            const prevByName = new Map(prevArr.map((s) => [String(s.name || '').trim(), s]));
             const synced = res.students.map((inc) => {
-              const prev = prevByName.get(String(inc.name || '').trim());
+              const prev = findPreviousStudentMatch(prevArr, inc);
               return {
+                grade: String(inc.grade || (prev && prev.grade) || ''),
+                classNo: String(inc.classNo || (prev && prev.classNo) || ''),
                 no: String(inc.no || ''),
                 name: String(inc.name || ''),
                 status: inc.status ? String(inc.status) : ((prev && prev.status) ? prev.status : ''),
@@ -1837,12 +2063,14 @@
           ? applyFilterGroupsFromNeis(res.filterGroups, activeMode, subArea)
           : null;
         if (res && res.ok && Array.isArray(res.students) && res.students.length > 0) {
-          const prevByName = new Map(getRows().map((s) => [String(s.name || '').trim(), s]));
+          const prevList = getRows();
           const synced = res.students.map((inc) => {
-            const prev = prevByName.get(String(inc.name || '').trim());
+            const prev = findPreviousStudentMatch(prevList, inc);
             const prevText = prev ? String(prev.text || '').trim() : '';
             const prevIsJunkNo = prev && /^\d{1,3}$/.test(prevText) && prevText === String(prev.no || '').trim();
             return {
+              grade: String(inc.grade || (prev && prev.grade) || ''),
+              classNo: String(inc.classNo || (prev && prev.classNo) || ''),
               no: String(inc.no || ''),
               name: String(inc.name || ''),
               status: inc.status ? String(inc.status) : ((prev && prev.status) ? prev.status : ''),
@@ -1993,9 +2221,10 @@
       if (promptStudioMode === 'single') {
         const st = rows[selectedIdx];
         if (!st) return '학생을 먼저 선택하거나 명렬을 불러와 주세요.';
+        const idTitle = formatStudentNoTitle(st) || `${st.no || selectedIdx + 1}번`;
         const dataLines = [
           '',
-          `[학생 참고 자료 — 번호: ${st.no || selectedIdx + 1}번 / 성명: ${st.name || '미입력'} (※ 성명은 본문에 기재 금지)]`,
+          `[학생 참고 자료 — ${idTitle} / 성명: ${st.name || '미입력'} (※ 성명은 본문에 기재 금지)]`,
           `- 관찰 키워드·활동 메모: ${(st.keywords || '').trim() || '(미입력)'}`,
         ];
         if (includeExisting && (st.text || '').trim()) {
@@ -2012,12 +2241,14 @@
       // 일괄 모드
       const indices = getPromptBatchTargetIndices();
       if (indices.length === 0) return '명렬에 학생이 없습니다. 먼저 [📥 나이스 명렬] 또는 [📋 엑셀 복붙]으로 학생을 불러와 주세요.';
+      const useGradeClassTag = hasGradeClassInfo(indices.map((i) => rows[i]));
+      const tagFormatHint = useGradeClassTag ? '[학년-반-번호|성명]' : '[번호|성명]';
       const lines = [
         ...commonRules,
         '6. 개별화 원칙: 학생마다 문장 구조, 첫 문장 시작 패턴, 핵심 어휘가 중복되지 않도록 각 학생의 관찰 자료에 맞춰 개성 있게 작성.',
         '',
         '[출력 형식 — 아래 구분 태그를 반드시 정확히 지켜 주세요 (자동 매칭 반영용)]',
-        '[번호|성명]',
+        tagFormatHint,
         '해당 학생의 생기부 본문 (줄바꿈 없는 한 문단)',
         '',
         '※ 위 형식 외에 인사말·요약·글자수 표기·코드블록(```)은 출력하지 마세요.',
@@ -2026,7 +2257,7 @@
       ];
       indices.forEach((idx) => {
         const st = rows[idx];
-        const noStr = String(st.no || idx + 1).trim();
+        const noStr = formatStudentNo(st) || String(st.no || idx + 1).trim();
         const nmStr = String(st.name || `학생${noStr}`).trim();
         const kw = (st.keywords || '').trim();
         lines.push(`\n[${noStr}|${nmStr}]`);
@@ -2044,9 +2275,9 @@
     const cleanSingleAiResult = (rawText) => {
       let s = String(rawText || '').replace(/\r\n/g, '\n').trim();
       s = s.replace(/^```[a-zA-Z]*\n?/, '').replace(/\n?```$/, '').trim();
-      // 혹시 첫 줄에 [1|김민준] / 1번 김민준: 같은 헤더가 섞여 있으면 제거
-      s = s.replace(/^\*{0,2}\[\s*\d+\s*[|·\-:/]\s*[가-힣]{2,5}\s*\]\*{0,2}\s*\n?/, '');
-      s = s.replace(/^(?:#{1,4}\s*)?\*{0,2}\d+\s*(?:번|[.)])\s*[가-힣]{2,5}\*{0,2}\s*[:：\-]?\s*\n?/, '');
+      // 혹시 첫 줄에 [1-3-4|김규리] / [1|김민준] / 1학년 3반 4번 김규리: / 1번 김민준: 같은 헤더가 섞여 있으면 제거
+      s = s.replace(/^\*{0,2}\[\s*(?:\d+\s*학년\s*\d+\s*반\s*\d+\s*번?|\d+\s*[-/.·]\s*\d+\s*[-/.·]\s*\d+|\d+)\s*[|·\-:/\s]+\s*[가-힣]{2,5}\s*\]\*{0,2}\s*\n?/, '');
+      s = s.replace(/^(?:#{1,4}\s*)?\*{0,2}(?:\d+\s*학년\s*\d+\s*반\s*\d+\s*번?|\d+\s*[-/.·]\s*\d+\s*[-/.·]\s*\d+|\d+\s*(?:번|[.)]))\s*[가-힣]{2,5}\*{0,2}\s*[:：\-]?\s*\n?/, '');
       // 괄호로 붙은 (485자 / 1,420B) 꼬리표 제거
       s = s.replace(/\s*\(\s*(?:약\s*)?\d+\s*자(?:\s*[,/|·]\s*\d[\d,]*\s*(?:B|Byte|바이트))?\s*\)\s*$/i, '');
       return s.trim();
@@ -2060,23 +2291,56 @@
         .trim();
       if (!cleaned) return [];
 
+      const byFullIdName = new Map();
+      const byFullId = new Map();
       const byNoName = new Map();
+      const byNameCount = new Map();
       const byName = new Map();
+      const byNoCount = new Map();
       const byNo = new Map();
-      rosterRows.forEach((r, idx) => {
-        const no = String(r.no || '').replace(/[^0-9]/g, '');
-        const nm = String(r.name || '').trim();
-        if (no && nm) byNoName.set(`${no}|${nm}`, idx);
-        if (nm && !byName.has(nm)) byName.set(nm, idx);
-        if (no && !byNo.has(no)) byNo.set(no, idx);
+      const parsedRoster = rosterRows.map((r) => ({
+        ...parseStudentIdParts(r.no, r.grade, r.classNo),
+        name: String(r.name || '').trim(),
+      }));
+      parsedRoster.forEach((p, idx) => {
+        const fullId = (p.grade || p.classNo) ? `${p.grade}-${p.classNo}-${p.no}` : '';
+        if (fullId && p.name) byFullIdName.set(`${fullId}|${p.name}`, idx);
+        if (fullId && !byFullId.has(fullId)) byFullId.set(fullId, idx);
+        if (p.no && p.name && !byNoName.has(`${p.no}|${p.name}`)) byNoName.set(`${p.no}|${p.name}`, idx);
+        if (p.name) {
+          byNameCount.set(p.name, (byNameCount.get(p.name) || 0) + 1);
+          if (!byName.has(p.name)) byName.set(p.name, idx);
+        }
+        if (p.no) {
+          byNoCount.set(p.no, (byNoCount.get(p.no) || 0) + 1);
+          if (!byNo.has(p.no)) byNo.set(p.no, idx);
+        }
       });
 
-      const resolveRowIdx = (noRaw, nameRaw) => {
-        const no = String(noRaw || '').replace(/[^0-9]/g, '');
+      const resolveRowIdx = (noRaw, nameRaw, gradeRaw = '', classRaw = '') => {
+        const p = parseStudentIdParts(noRaw, gradeRaw, classRaw);
         const nm = String(nameRaw || '').trim();
-        if (no && nm && byNoName.has(`${no}|${nm}`)) return byNoName.get(`${no}|${nm}`);
-        if (nm && byName.has(nm)) return byName.get(nm);
-        if (no && byNo.has(no)) return byNo.get(no);
+        const fullId = (p.grade || p.classNo) ? `${p.grade}-${p.classNo}-${p.no}` : '';
+        if (fullId && nm && byFullIdName.has(`${fullId}|${nm}`)) return byFullIdName.get(`${fullId}|${nm}`);
+        if (fullId && byFullId.has(fullId)) return byFullId.get(fullId);
+        // 학년/반이 명시됐는데 명렬과 충돌하는 동명이인 오매칭 차단
+        if (nm) {
+          const candidates = [];
+          parsedRoster.forEach((rp, idx) => {
+            if (rp.name !== nm) return;
+            if (p.grade && rp.grade && p.grade !== rp.grade) return;
+            if (p.classNo && rp.classNo && p.classNo !== rp.classNo) return;
+            candidates.push({ idx, rp });
+          });
+          if (candidates.length === 1) return candidates[0].idx;
+          if (candidates.length > 1 && p.no) {
+            const byN = candidates.find((c) => c.rp.no === p.no);
+            if (byN) return byN.idx;
+          }
+        }
+        if (p.no && nm && byNoName.has(`${p.no}|${nm}`)) return byNoName.get(`${p.no}|${nm}`);
+        if (nm && byName.has(nm) && byNameCount.get(nm) === 1) return byName.get(nm);
+        if (!p.grade && !p.classNo && p.no && byNo.has(p.no) && byNoCount.get(p.no) === 1) return byNo.get(p.no);
         return -1;
       };
 
@@ -2096,15 +2360,15 @@
             arr.forEach((it) => {
               if (!it || typeof it !== 'object') return;
               const txt = sanitizeBody(it.text || it.content || it.body || it.내용 || '');
-              const rowIdx = resolveRowIdx(it.no || it.번호, it.name || it.성명 || it.이름);
-              if (rowIdx >= 0 && txt) out.push({ rowIdx, no: rosterRows[rowIdx].no, name: rosterRows[rowIdx].name, text: txt });
+              const rowIdx = resolveRowIdx(it.no || it.번호 || it.학번, it.name || it.성명 || it.이름, it.grade || it.학년, it.classNo || it.반);
+              if (rowIdx >= 0 && txt) out.push({ rowIdx, no: formatStudentNo(rosterRows[rowIdx]), name: rosterRows[rowIdx].name, text: txt });
             });
             if (out.length > 0) return out;
           }
         } catch {}
       }
 
-      // 2순위: 라인 기반 헤더 파서 ([1|김민준], [1번 김민준], ### 1번 김민준, 1. 김민준:, 1\t김민준\t내용, | 1 | 김민준 | 내용 |)
+      // 2순위: 라인 기반 헤더 파서 ([1-3-4|김규리], [1학년 3반 4번 김규리], [1|김민준], ### 1-3-4 김규리, 1\t3\t4\t김규리\t내용 등)
       const lines = cleaned.split('\n');
       const entries = [];
       let current = null;
@@ -2115,7 +2379,7 @@
         if (txt && current.rowIdx >= 0) {
           entries.push({
             rowIdx: current.rowIdx,
-            no: rosterRows[current.rowIdx].no,
+            no: formatStudentNo(rosterRows[current.rowIdx]),
             name: rosterRows[current.rowIdx].name,
             text: txt,
           });
@@ -2123,19 +2387,32 @@
         current = null;
       };
 
+      const idTokenPattern = '(?:\\d{1,2}\\s*학년\\s*[0-9가-힣A-Za-z]{1,4}\\s*반\\s*\\d{1,3}\\s*번?|[1-9]\\s*[-/.·]\\s*[0-9가-힣A-Za-z]{1,4}\\s*[-/.·]\\s*\\d{1,3}|\\d{1,5})';
+      const reBracket = new RegExp(`^(?:#{1,4}\\s*)?(?:\\*{1,2})?\\[\\s*(${idTokenPattern})\\s*(?:번|[|·\\-:/.,\\s])+\\s*([가-힣]{2,5})\\s*\\](?:\\*{1,2})?\\s*[:：\\-]?\\s*(.*)$`);
+      const reIdName = new RegExp(`^(?:#{1,4}\\s*)?(?:\\*{1,2})?(${idTokenPattern})\\s*(?:번|[.)]|\\s+)\\s*([가-힣]{2,5})(?:\\*{1,2})?\\s*(?:[:：\\-–—]\\s*(.*)|$)`);
+
       for (const rawLine of lines) {
         const line = rawLine.trim();
         if (!line || /^[-=]{3,}$/.test(line)) continue;
 
-        // 탭 구분 (번호\t성명\t내용)
+        // 탭 구분 (학년\t반\t번호\t성명\t내용 OR 1-3-4\t성명\t내용 OR 번호\t성명\t내용)
         if (rawLine.includes('\t')) {
           const cols = rawLine.split('\t').map((c) => c.trim());
+          if (cols.length >= 5) {
+            const rIdx5 = resolveRowIdx(cols[2], cols[3], cols[0], cols[1]);
+            const body5 = sanitizeBody(cols.slice(4).join(' '));
+            if (rIdx5 >= 0 && body5) {
+              flush();
+              entries.push({ rowIdx: rIdx5, no: formatStudentNo(rosterRows[rIdx5]), name: rosterRows[rIdx5].name, text: body5 });
+              continue;
+            }
+          }
           if (cols.length >= 3) {
             const rIdx = resolveRowIdx(cols[0], cols[1]);
             const body = sanitizeBody(cols.slice(2).join(' '));
             if (rIdx >= 0 && body) {
               flush();
-              entries.push({ rowIdx: rIdx, no: rosterRows[rIdx].no, name: rosterRows[rIdx].name, text: body });
+              entries.push({ rowIdx: rIdx, no: formatStudentNo(rosterRows[rIdx]), name: rosterRows[rIdx].name, text: body });
               continue;
             }
           } else if (cols.length === 2) {
@@ -2143,28 +2420,37 @@
             const body = sanitizeBody(cols[1]);
             if (rIdx >= 0 && body) {
               flush();
-              entries.push({ rowIdx: rIdx, no: rosterRows[rIdx].no, name: rosterRows[rIdx].name, text: body });
+              entries.push({ rowIdx: rIdx, no: formatStudentNo(rosterRows[rIdx]), name: rosterRows[rIdx].name, text: body });
               continue;
             }
           }
         }
 
-        // 마크다운 표 (| 1 | 김민준 | 내용 |)
+        // 마크다운 표 (| 1 | 3 | 4 | 김규리 | 내용 | OR | 1-3-4 | 김규리 | 내용 | OR | 1 | 김민준 | 내용 |)
         if (line.startsWith('|') && line.endsWith('|')) {
           const cells = line.slice(1, -1).split('|').map((c) => c.trim());
+          if (cells.length >= 5 && !/^[-:\s]+$/.test(cells[0])) {
+            const rIdx5 = resolveRowIdx(cells[2], cells[3], cells[0], cells[1]);
+            const body5 = sanitizeBody(cells.slice(4).join(' '));
+            if (rIdx5 >= 0 && body5) {
+              flush();
+              entries.push({ rowIdx: rIdx5, no: formatStudentNo(rosterRows[rIdx5]), name: rosterRows[rIdx5].name, text: body5 });
+              continue;
+            }
+          }
           if (cells.length >= 3 && !/^[-:\s]+$/.test(cells[0])) {
             const rIdx = resolveRowIdx(cells[0], cells[1]);
             const body = sanitizeBody(cells.slice(2).join(' '));
             if (rIdx >= 0 && body) {
               flush();
-              entries.push({ rowIdx: rIdx, no: rosterRows[rIdx].no, name: rosterRows[rIdx].name, text: body });
+              entries.push({ rowIdx: rIdx, no: formatStudentNo(rosterRows[rIdx]), name: rosterRows[rIdx].name, text: body });
               continue;
             }
           }
         }
 
-        // 헤더 패턴 1: [1|김민준] / **[1|김민준]** / [1번 김민준] / [1. 김민준]
-        const mBracket = line.match(/^(?:#{1,4}\s*)?(?:\*{1,2})?\[\s*(\d{1,3})\s*(?:번|[|·\-:/.,\s])\s*([가-힣]{2,5})\s*\](?:\*{1,2})?\s*[:：\-]?\s*(.*)$/);
+        // 헤더 패턴 1: [1-3-4|김규리] / [1학년 3반 4번 김규리] / [1|김민준] / **[1|김민준]**
+        const mBracket = line.match(reBracket);
         if (mBracket) {
           const rIdx = resolveRowIdx(mBracket[1], mBracket[2]);
           if (rIdx >= 0) {
@@ -2174,8 +2460,8 @@
           }
         }
 
-        // 헤더 패턴 2: ### 1번 김민준 / **1번 김민준** / 1번 김민준: / 1. 김민준: / 1) 김민준 -
-        const mNumName = line.match(/^(?:#{1,4}\s*)?(?:\*{1,2})?(\d{1,3})\s*(?:번|[.)])\s*([가-힣]{2,5})(?:\*{1,2})?\s*(?:[:：\-–—]\s*(.*)|$)/);
+        // 헤더 패턴 2: ### 1-3-4 김규리 / **1학년 3반 4번 김규리** / 1번 김민준: / 1. 김민준:
+        const mNumName = line.match(reIdName);
         if (mNumName) {
           const rIdx = resolveRowIdx(mNumName[1], mNumName[2]);
           if (rIdx >= 0) {
@@ -2220,7 +2506,7 @@
       if (isSingle) {
         const st = rows[selectedIdx];
         $('pmScopeInfo').textContent = st
-          ? `대상: ${st.no ? `${st.no}번 ` : ''}${st.name || '이름없음'} (1명)`
+          ? `대상: ${formatStudentLabel(st)} (1명)`
           : '대상: 선택된 학생 없음';
         $('pmResultInput').placeholder = 'ChatGPT · Claude · Gemini 등에서 생성된 문구를 여기에 붙여넣은 뒤 [✅ 본문에 적용]을 누르세요.';
         $('btnApplyPromptResult').textContent = '✅ 현재 학생 본문에 적용';
@@ -2492,6 +2778,8 @@
         if (res && res.ok && Array.isArray(res.students) && res.students.length > 0) {
           if (!persisted.datasets) persisted.datasets = {};
           persisted.datasets[targetKey] = res.students.map((s, idx) => ({
+            grade: String(s.grade || ''),
+            classNo: String(s.classNo || ''),
             no: String(s.no || idx + 1),
             name: String(s.name || ''),
             status: String(s.status || ''),
@@ -2730,7 +3018,7 @@
       const pct = info.total ? (info.current / info.total) * 100 : 0;
       setProgress(
         true,
-        `🚀 나이스 입력 중: ${info.student.no || ''}번 ${info.student.name || ''} (${info.current}/${info.total} · 성공 ${info.filled} / 건너뜀 ${info.skipped})`,
+        `🚀 나이스 입력 중: ${formatStudentLabel(info.student)} (${info.current}/${info.total} · 성공 ${info.filled} / 건너뜀 ${info.skipped})`,
         pct,
       );
     });

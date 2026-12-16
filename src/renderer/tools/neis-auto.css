@@ -320,7 +320,8 @@ html, body {
   border-color: var(--line-strong);
   background: #ffffff;
 }
-.cell-input.no { text-align: center; font-weight: 800; }
+.cell-input.no { text-align: center; font-weight: 800; font-variant-numeric: tabular-nums; }
+.cell-input.no.wide { font-size: 11.5px; letter-spacing: -0.02em; padding: 3px 2px; }
 .cell-input.name { font-weight: 800; }
 
 .preview-snippet {
@@ -494,7 +495,8 @@ html, body {
   border-bottom: 1px solid var(--line);
 }
 .stu-identity { display: flex; align-items: center; gap: 6px; }
-.stu-no { width: 56px; text-align: center; font-weight: 800; }
+.stu-no { width: 56px; text-align: center; font-weight: 800; font-variant-numeric: tabular-nums; }
+.stu-no.wide { width: 82px; }
 .stu-name { width: 110px; font-weight: 800; }
 .stu-date { width: 130px; }
 .stu-nav-btns { display: flex; gap: 4px; }

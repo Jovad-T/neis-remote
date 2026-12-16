@@ -3,6 +3,8 @@
  * 전체 학급 명렬 자동 추출 & 번호·성명 검증 기반 안전 자동 입력 엔진
  */
 
+const { parseStudentIdParts, formatStudentNo } = require('../data/neisAutoDefaults');
+
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -57,10 +59,12 @@ async function sendTrustedClick(webContents, x, y) {
 async function readNeisRosterFromView(webContents, options = {}) {
   const {
     mode = '',
+    subArea = '',
     columnHints = [],
     fastCprOnly = false,
   } = options || {};
   const isNugaMode = mode === 'creativeNuga' || mode === 'behaviorNuga';
+  const isClubMode = (mode === 'creative' || mode === 'creativeNuga') && subArea === 'club';
 
   if (!webContents || webContents.isDestroyed()) {
     return { ok: false, error: '열려 있는 나이스 탭이 없습니다. 먼저 나이스 해당 메뉴로 이동해 주세요.', students: [] };
@@ -70,6 +74,7 @@ async function readNeisRosterFromView(webContents, options = {}) {
 
   const script = `(async (cfg) => {
     const isNugaMode = Boolean(cfg && cfg.isNugaMode);
+    const isClubMode = Boolean(cfg && cfg.isClubMode);
     const isAttendanceMode = (cfg && cfg.mode) === 'attendance';
     const hintRe = cfg && Array.isArray(cfg.columnHints) && cfg.columnHints.length > 0
       ? new RegExp(cfg.columnHints.join('|'), 'i')
@@ -95,11 +100,92 @@ async function readNeisRosterFromView(webContents, options = {}) {
         && !/^(?:번호|성명|이름|합계|소계|전체|선택|남|여|재학|전출|유예|면제|개근|결석|지각|조퇴|결과|학년|반|과목|학기|입력|저장|조회|삭제|수정|추가|확인|취소|상태|구분|비고|담임|교사)$/.test(t);
     };
 
+    const normGrade = (raw) => {
+      const s = clean(raw).replace(/학년$/g, '').trim();
+      const m = s.match(/^0*([1-9])$/);
+      return m ? m[1] : '';
+    };
+    const normClass = (raw) => {
+      const s = clean(raw).replace(/(?:반|학급)$/g, '').trim();
+      if (!s) return '';
+      if (/^\\d+$/.test(s)) {
+        const n = parseInt(s, 10);
+        return n >= 1 && n <= 99 ? String(n) : '';
+      }
+      return s.length <= 4 ? s : '';
+    };
+    const normNo = (raw) => {
+      const s = clean(raw).replace(/번$/g, '').trim();
+      const m = s.match(/^0*(\\d{1,3})$/);
+      return m ? String(parseInt(m[1], 10)) : s.replace(/[^0-9]/g, '');
+    };
+    const parseIdParts = (rawNo, rawGrade, rawClassNo) => {
+      let grade = normGrade(rawGrade);
+      let classNo = normClass(rawClassNo);
+      let parsedFromCombined = false;
+      if (!grade && rawClassNo) {
+        const gc = clean(rawClassNo);
+        const mGcKo = gc.match(/^(\\d{1,2})\\s*학년\\s*([0-9가-힣A-Za-z]{1,4})\\s*반?$/);
+        const mGcDash = gc.match(/^([1-9])\\s*[-/.·]\\s*(\\d{1,2})$/);
+        if (mGcKo) { grade = normGrade(mGcKo[1]); classNo = normClass(mGcKo[2]); parsedFromCombined = true; }
+        else if (mGcDash) { grade = normGrade(mGcDash[1]); classNo = normClass(mGcDash[2]); parsedFromCombined = true; }
+      }
+      let no = '';
+      const ns = clean(rawNo);
+      if (ns) {
+        const mKo = ns.match(/^(\\d{1,2})\\s*학년\\s*([0-9가-힣A-Za-z]{1,4})\\s*반\\s*(\\d{1,3})\\s*번?$/);
+        const mDash = ns.match(/^([1-9])\\s*[-/.·]\\s*([0-9가-힣A-Za-z]{1,4})\\s*[-/.·\\s]\\s*(\\d{1,3})\\s*번?$/);
+        const mClsNo = ns.match(/^([0-9가-힣A-Za-z]{1,4})\\s*반\\s*(\\d{1,3})\\s*번?$/);
+        const m5 = (!grade && !classNo) ? ns.match(/^([1-6])(\\d{2})(\\d{2})$/) : null;
+        const m4 = (!grade && !classNo) ? ns.match(/^([1-6])([1-9])(\\d{2})$/) : null;
+        if (mKo) {
+          if (!grade) grade = normGrade(mKo[1]);
+          if (!classNo) classNo = normClass(mKo[2]);
+          no = normNo(mKo[3]);
+          parsedFromCombined = true;
+        } else if (mDash) {
+          if (!grade) grade = normGrade(mDash[1]);
+          if (!classNo) classNo = normClass(mDash[2]);
+          no = normNo(mDash[3]);
+          parsedFromCombined = true;
+        } else if (mClsNo) {
+          if (!classNo) classNo = normClass(mClsNo[1]);
+          no = normNo(mClsNo[2]);
+          parsedFromCombined = true;
+        } else if (m5 && parseInt(m5[2], 10) >= 1 && parseInt(m5[2], 10) <= 30 && parseInt(m5[3], 10) >= 1 && parseInt(m5[3], 10) <= 60) {
+          grade = m5[1];
+          classNo = String(parseInt(m5[2], 10));
+          no = String(parseInt(m5[3], 10));
+          parsedFromCombined = true;
+        } else if (m4 && parseInt(m4[3], 10) >= 1 && parseInt(m4[3], 10) <= 60) {
+          grade = m4[1];
+          classNo = m4[2];
+          no = String(parseInt(m4[3], 10));
+          parsedFromCombined = true;
+        } else {
+          no = normNo(ns);
+        }
+      }
+      return { grade, classNo, no, parsedFromCombined };
+    };
+
     const sortStudents = (arr) => arr.slice().sort((a, b) => {
-      const na = parseInt(String(a.no || '').replace(/[^0-9]/g, ''), 10);
-      const nb = parseInt(String(b.no || '').replace(/[^0-9]/g, ''), 10);
-      if (!Number.isNaN(na) && !Number.isNaN(nb) && na !== nb) return na - nb;
-      return 0;
+      const cmpPart = (va, vb) => {
+        const sa = String(va || '').trim();
+        const sb = String(vb || '').trim();
+        if (!sa && !sb) return 0;
+        if (!sa) return 1;
+        if (!sb) return -1;
+        const na = parseInt(sa.replace(/[^0-9]/g, ''), 10);
+        const nb = parseInt(sb.replace(/[^0-9]/g, ''), 10);
+        if (!Number.isNaN(na) && !Number.isNaN(nb) && na !== nb) return na - nb;
+        return sa.localeCompare(sb, 'ko');
+      };
+      const gd = cmpPart(a.grade, b.grade);
+      if (gd !== 0) return gd;
+      const cd = cmpPart(a.classNo, b.classNo);
+      if (cd !== 0) return cd;
+      return cmpPart(a.no, b.no);
     });
 
     // ==================== 1순위: eXBuilder6 (cpr) 내부 Grid / DataSet 직접 추출 ====================
@@ -261,14 +347,41 @@ async function readNeisRosterFromView(webContents, options = {}) {
               return { maxL, avgL: hangulRows ? (sumL / hangulRows) : 0, hangulRows, htmlRows, uniqCount: uniq.size };
             };
 
-            // 성명·번호·본문 컬럼 찾기
+            // 성명·학년·반·번호·본문 컬럼 찾기
             let nameCol = '';
+            let gradeCol = '';
+            let gradeCellIdx = -1;
+            let classCol = '';
+            let classCellIdx = -1;
+            let gradeClassCol = '';
+            let gradeClassCellIdx = -1;
             let noCol = '';
+            let noCellIdx = -1;
             let textCol = '';
+            let gradeClassFromHeader = false;
 
             for (const m of colMeta) {
-              if (!nameCol && /성명|이름|학생명/.test(m.header)) nameCol = m.colName;
-              if (!noCol && /^번호$|^번$|출석번호|학번/.test(m.header)) noCol = m.colName;
+              const h = clean(m.header);
+              if (!nameCol && /성명|이름|학생명/.test(h)) nameCol = m.colName;
+              if (!gradeCol && /^(?:학생)?학년$/.test(h)) {
+                gradeCol = m.colName;
+                gradeCellIdx = typeof m.cellIndex === 'number' ? m.cellIndex : -1;
+                gradeClassFromHeader = true;
+              }
+              if (!classCol && /^(?:반|학급|반명|학급명|소속반)$/.test(h)) {
+                classCol = m.colName;
+                classCellIdx = typeof m.cellIndex === 'number' ? m.cellIndex : -1;
+                gradeClassFromHeader = true;
+              }
+              if (!gradeClassCol && /^학년[/·\\s-]*반$/.test(h)) {
+                gradeClassCol = m.colName;
+                gradeClassCellIdx = typeof m.cellIndex === 'number' ? m.cellIndex : -1;
+                gradeClassFromHeader = true;
+              }
+              if (!noCol && /^(?:번호|번|출석번호|학번|학생번호)$|학년[/·\\s-]*반[/·\\s-]*번호/.test(h)) {
+                noCol = m.colName;
+                noCellIdx = typeof m.cellIndex === 'number' ? m.cellIndex : -1;
+              }
             }
 
             if (!nameCol) {
@@ -289,12 +402,52 @@ async function readNeisRosterFromView(webContents, options = {}) {
             }
             if (!nameCol) return null;
 
+            // 학년·반 DataSet 컬럼명 폴백 (헤더에 없더라도 동아리/혼합반에서 정확히 추출)
+            if (!gradeCol && !gradeClassCol) {
+              const candGrades = dsCols.filter((c) => c !== nameCol && c !== noCol && /(?:ordGrd|stuGrd|schlGrd|curGrd|grdNm|grdCd|shyr|^grd$|grade)/i.test(c) && !/ayr|schyr|year|acYr/i.test(c));
+              for (const c of candGrades) {
+                let valid = 0;
+                let nonEmpty = 0;
+                for (let r = 0; r < sampleN; r++) {
+                  const v = clean((ds.getRowData(r) || {})[c]);
+                  if (!v) continue;
+                  nonEmpty++;
+                  if (normGrade(v)) valid++;
+                }
+                if (nonEmpty > 0 && valid >= Math.ceil(nonEmpty * 0.7)) {
+                  gradeCol = c;
+                  break;
+                }
+              }
+            }
+            if (!classCol && !gradeClassCol) {
+              const candClasses = dsCols.filter((c) => c !== nameCol && c !== noCol && c !== gradeCol && !/dddepNm/i.test(c) && /(?:clsNm|clsCd|classNm|classNo|banNm|clrmNm|clrmCd|^ban$|^cls$)/i.test(c));
+              for (const c of candClasses) {
+                let valid = 0;
+                let nonEmpty = 0;
+                for (let r = 0; r < sampleN; r++) {
+                  const v = clean((ds.getRowData(r) || {})[c]);
+                  if (!v) continue;
+                  nonEmpty++;
+                  if (normClass(v)) valid++;
+                }
+                if (nonEmpty > 0 && valid >= Math.ceil(nonEmpty * 0.7)) {
+                  classCol = c;
+                  break;
+                }
+              }
+            }
+
+            const isIdCol = (c) => c === nameCol || c === noCol || c === gradeCol || c === classCol || c === gradeClassCol;
+
             if (!noCol) {
-              noCol = dsCols.find((c) => /clsNo|stuNo|atndNo|atndncNo|stdntNo|sn$|ordr/i.test(c)) || '';
+              noCol = dsCols.find((c) => !isIdCol(c) && /atndNo|atndncNo|stuNo|stdntNo|stdntNum|schlNo/i.test(c))
+                || dsCols.find((c) => !isIdCol(c) && /clsNo|sn$|ordr/i.test(c))
+                || '';
             }
             if (!noCol) {
               for (const c of dsCols) {
-                if (c === nameCol) continue;
+                if (isIdCol(c)) continue;
                 let hits = 0;
                 for (let r = 0; r < Math.min(rowCount, 10); r++) {
                   const v = clean((ds.getRowData(r) || {})[c]);
@@ -320,16 +473,16 @@ async function readNeisRosterFromView(webContents, options = {}) {
             let actTitleCol = '';
             if (isNugaMode) {
               // 누가기록 활동명(제목) 열 별도 탐색
-              actTitleCol = dsCols.find((c) => c !== nameCol && c !== noCol && !isMetaOrNonTextCol(c) && /actNm|actTtl|actTitle|actPrgmNm|prgmNm|clbNm|ttl|title/i.test(c)) || '';
+              actTitleCol = dsCols.find((c) => !isIdCol(c) && !isMetaOrNonTextCol(c) && /actNm|actTtl|actTitle|actPrgmNm|prgmNm|clbNm|ttl|title/i.test(c)) || '';
 
               // 0순위: 그리드 셀 컨트롤이 편집 가능한 textarea/inputbox인 컬럼 최우선 선택!
-              const editableTa = colMeta.find((m) => m.ctrlType === 'textarea' && m.colName !== nameCol && m.colName !== noCol && !isMetaOrNonTextCol(m.colName) && !isSummaryOnlyColName(m.colName));
+              const editableTa = colMeta.find((m) => m.ctrlType === 'textarea' && !isIdCol(m.colName) && !isMetaOrNonTextCol(m.colName) && !isSummaryOnlyColName(m.colName));
               if (editableTa) textCol = editableTa.colName;
 
               // 누가기록 모드: 종합의견/특기사항(speclActSpablMteCn 등) 및 생년월일/결시 HTML은 절대 본문으로 읽지 않음!
               if (!textCol) {
                 for (const m of colMeta) {
-                  if (m.colName === nameCol || m.colName === noCol || isNumericOrCodeCol(m.colName) || isMetaOrNonTextCol(m.colName)) continue;
+                  if (isIdCol(m.colName) || isNumericOrCodeCol(m.colName) || isMetaOrNonTextCol(m.colName)) continue;
                   if (isSummaryOnlyHeader(m.header) || isSummaryOnlyColName(m.colName)) {
                     skippedSummaryInNuga = true;
                     continue;
@@ -341,17 +494,17 @@ async function readNeisRosterFromView(webContents, options = {}) {
                 }
               }
               if (!textCol) {
-                textCol = dsCols.find((c) => c !== nameCol && c !== noCol && !isNumericOrCodeCol(c) && !isMetaOrNonTextCol(c) && isNugaTextColName(c)) || '';
+                textCol = dsCols.find((c) => !isIdCol(c) && !isNumericOrCodeCol(c) && !isMetaOrNonTextCol(c) && isNugaTextColName(c)) || '';
               }
               if (!textCol) {
-                textCol = dsCols.find((c) => c !== nameCol && c !== noCol && c !== actTitleCol && !isNumericOrCodeCol(c) && !isMetaOrNonTextCol(c) && !isSummaryOnlyColName(c) && /act.*cn|rcrd.*cn|atrt.*cn|bhvr.*cn|spcl.*rcrd|cn$|cntn/i.test(c) && colTextStats(c).htmlRows === 0) || '';
+                textCol = dsCols.find((c) => !isIdCol(c) && c !== actTitleCol && !isNumericOrCodeCol(c) && !isMetaOrNonTextCol(c) && !isSummaryOnlyColName(c) && /act.*cn|rcrd.*cn|atrt.*cn|bhvr.*cn|spcl.*rcrd|cn$|cntn/i.test(c) && colTextStats(c).htmlRows === 0) || '';
               }
               if (!textCol) {
                 // 요약/특기사항/생년월일/결시HTML 열이 아닌 별도의 한글 서술 열만 허용
                 let bestNugaCol = '';
                 let bestNugaScore = 0;
                 for (const c of dsCols) {
-                  if (c === nameCol || c === noCol || c === dateCol || c === actTitleCol || isNumericOrCodeCol(c) || isMetaOrNonTextCol(c)) continue;
+                  if (isIdCol(c) || c === dateCol || c === actTitleCol || isNumericOrCodeCol(c) || isMetaOrNonTextCol(c)) continue;
                   if (isSummaryOnlyColName(c)) {
                     skippedSummaryInNuga = true;
                     continue;
@@ -371,13 +524,13 @@ async function readNeisRosterFromView(webContents, options = {}) {
               }
             } else {
               // 0순위: 화면에서 교사가 실제로 편집 가능한 textarea 셀 컬럼 최우선 선택! (행특 gnrlzOpiCn, 창체 speclActSpablMteCn 등)
-              const editableTa = colMeta.find((m) => m.ctrlType === 'textarea' && m.isEditable && m.colName !== nameCol && m.colName !== noCol && !isMetaOrNonTextCol(m.colName) && !isNugaTextColName(m.colName));
+              const editableTa = colMeta.find((m) => m.ctrlType === 'textarea' && m.isEditable && !isIdCol(m.colName) && !isMetaOrNonTextCol(m.colName) && !isNugaTextColName(m.colName));
               if (editableTa) textCol = editableTa.colName;
 
               // 1) 리프 헤더가 현재 모드 hintRe에 맞는 비숫자 열 (누가기록 전용 열 및 생년월일 제외)
               if (!textCol) {
                 for (const m of colMeta) {
-                  if (m.colName === nameCol || m.colName === noCol || isMetaOrNonTextCol(m.colName)) continue;
+                  if (isIdCol(m.colName) || isMetaOrNonTextCol(m.colName)) continue;
                   if (isNugaOnlyHeader(m.header)) continue;
                   if (hintRe.test(m.header) && !isNumericOrCodeCol(m.colName)) {
                     textCol = m.colName;
@@ -390,7 +543,7 @@ async function readNeisRosterFromView(webContents, options = {}) {
                 let bestContentCol = '';
                 let bestContentScore = 0;
                 for (const c of dsCols) {
-                  if (c === nameCol || c === noCol || c === dateCol || isNumericOrCodeCol(c) || isMetaOrNonTextCol(c)) continue;
+                  if (isIdCol(c) || c === dateCol || isNumericOrCodeCol(c) || isMetaOrNonTextCol(c)) continue;
                   if (isNugaTextColName(c)) continue;
                   const st = colTextStats(c);
                   if (st.maxL >= 18 && (st.uniqCount >= 2 || st.maxL >= 35)) {
@@ -410,7 +563,7 @@ async function readNeisRosterFromView(webContents, options = {}) {
               }
               // 3) 본문이 모두 아직 비어있는 경우: 컬럼명 패턴으로 비숫자 서술 열 선택
               if (!textCol) {
-                textCol = dsCols.find((c) => c !== nameCol && c !== noCol && !isNumericOrCodeCol(c) && !isMetaOrNonTextCol(c) && !isNugaTextColName(c) && /gnrlzOpi|speclActSpabl|spabl|spcl|setuk|sbjt.*cn|bhvr.*cn|act.*cn|atnd.*cn|dtl.*cn|cmpr.*cn|opnn.*cn|cn$|cntn|remk/i.test(c)) || '';
+                textCol = dsCols.find((c) => !isIdCol(c) && !isNumericOrCodeCol(c) && !isMetaOrNonTextCol(c) && !isNugaTextColName(c) && /gnrlzOpi|speclActSpabl|spabl|spcl|setuk|sbjt.*cn|bhvr.*cn|act.*cn|atnd.*cn|dtl.*cn|cmpr.*cn|opnn.*cn|cn$|cntn|remk/i.test(c)) || '';
               }
             }
 
@@ -427,14 +580,37 @@ async function readNeisRosterFromView(webContents, options = {}) {
               statusCol = dsCols.find((c) => /schorFlctn.*Nm|enrScNm|schorStsNm|statusNm/i.test(c)) || '';
             }
 
+            const readCellOrDs = (r, row, colName, cellIdx) => {
+              let v = colName ? clean(row[colName]) : '';
+              if ((!v || v.length > 6) && cellIdx >= 0 && typeof ctrl.getCellText === 'function') {
+                try {
+                  const ct = clean(ctrl.getCellText(r, cellIdx));
+                  if (ct) v = ct;
+                } catch {}
+              }
+              return v;
+            };
+
             const out = [];
             const seen = new Set();
+            const distinctGradeClass = new Set();
+            let anyCombinedParsed = false;
             for (let r = 0; r < rowCount; r++) {
               const row = ds.getRowData(r) || {};
               const nm = clean(row[nameCol]);
               if (!isKoreanName(nm)) continue;
-              const rawNo = noCol ? clean(row[noCol]).replace(/[^0-9]/g, '') : '';
-              const noVal = rawNo || String(out.length + 1);
+              const rawGrade = readCellOrDs(r, row, gradeCol, gradeCellIdx);
+              const rawClass = gradeClassCol
+                ? readCellOrDs(r, row, gradeClassCol, gradeClassCellIdx)
+                : readCellOrDs(r, row, classCol, classCellIdx);
+              const rawNo = readCellOrDs(r, row, noCol, noCellIdx);
+              const idParts = parseIdParts(rawNo, rawGrade, rawClass);
+              if (idParts.parsedFromCombined) anyCombinedParsed = true;
+              const gradeVal = idParts.grade;
+              const classVal = idParts.classNo;
+              const noVal = idParts.no || String(out.length + 1);
+              if (gradeVal || classVal) distinctGradeClass.add(gradeVal + '-' + classVal);
+
               let txtVal = textCol ? cleanKeepLines(row[textCol]) : '';
               const actTitleVal = (isNugaMode && actTitleCol) ? clean(row[actTitleCol]) : '';
               if (actTitleVal && txtVal && !txtVal.includes(actTitleVal)) {
@@ -450,18 +626,28 @@ async function readNeisRosterFromView(webContents, options = {}) {
               if (!statusVal && statusCellIdx >= 0 && typeof ctrl.getCellText === 'function') {
                 try { statusVal = clean(ctrl.getCellText(r, statusCellIdx)); } catch {}
               }
-              const key = noVal + ':' + nm;
+              const key = [gradeVal, classVal, noVal, nm].join(':');
               if (seen.has(key)) continue;
               seen.add(key);
-              out.push({ no: noVal, name: nm, status: statusVal, keywords: '', text: txtVal, date: dateVal, schedule: actTitleVal });
+              out.push({ grade: gradeVal, classNo: classVal, no: noVal, name: nm, status: statusVal, keywords: '', text: txtVal, date: dateVal, schedule: actTitleVal });
             }
             if (out.length === 0) return null;
 
-            const score = visBoost + out.length * 10 + (textCol ? 80 : 0) + (actTitleCol ? 40 : 0) + (noCol ? 20 : 0);
+            // 단일 학급 담임 화면에서 DataSet에만 숨어 있던 동일 학년/반은 불필요하게 붙이지 않음
+            // (동아리 모드, 화면에 학년/반 헤더가 실제 표시된 경우, 또는 혼합 학급인 경우 모두 유지!)
+            const keepGradeClass = isClubMode || gradeClassFromHeader || anyCombinedParsed || distinctGradeClass.size > 1;
+            if (!keepGradeClass) {
+              for (const s of out) {
+                s.grade = '';
+                s.classNo = '';
+              }
+            }
+
+            const score = visBoost + out.length * 10 + (textCol ? 80 : 0) + (actTitleCol ? 40 : 0) + (noCol ? 20 : 0) + (gradeCol ? 10 : 0) + (classCol ? 10 : 0);
             const notice = (isNugaMode && !textCol && !actTitleCol && skippedSummaryInNuga)
               ? '현재 나이스 화면은 [특기사항/종합의견] 화면이라 학생 명렬만 불러왔습니다. 나이스에서 [누가기록] 화면을 연 뒤 이용해 주세요.'
               : '';
-            return { score, students: sortStudents(out), source: 'cpr-grid', rowCount, nameCol, noCol, textCol, actTitleCol, dateCol, notice, dsCols: dsCols.slice(0, 30), colMeta: colMeta.slice(0, 20), allGridDebug };
+            return { score, students: sortStudents(out), source: 'cpr-grid', rowCount, nameCol, gradeCol, classCol, noCol, textCol, actTitleCol, dateCol, notice, dsCols: dsCols.slice(0, 30), colMeta: colMeta.slice(0, 20), allGridDebug };
           } catch {
             return null;
           }
@@ -490,7 +676,7 @@ async function readNeisRosterFromView(webContents, options = {}) {
             source: best.source,
             students: best.students,
             notice: best.notice || '',
-            debug: { mode: cfg.mode, nameCol: best.nameCol, noCol: best.noCol, textCol: best.textCol, actTitleCol: best.actTitleCol, dateCol: best.dateCol, dsCols: best.dsCols, colMeta: best.colMeta, allGridDebug: best.allGridDebug },
+            debug: { mode: cfg.mode, subArea: cfg.subArea, nameCol: best.nameCol, gradeCol: best.gradeCol, classCol: best.classCol, noCol: best.noCol, textCol: best.textCol, actTitleCol: best.actTitleCol, dateCol: best.dateCol, dsCols: best.dsCols, colMeta: best.colMeta, allGridDebug: best.allGridDebug },
           };
         }
         // cpr 앱이 존재하지만 학생 행이 아직 없을 때도 디버그 정보 보존
@@ -525,7 +711,10 @@ async function readNeisRosterFromView(webContents, options = {}) {
       const hdrRects = leafHdrs.map((c) => c.getBoundingClientRect());
       const nameHdrIdx = headers.findIndex((h) => /성명|이름|학생명/.test(h));
       if (nameHdrIdx === -1) continue;
-      const noHdrIdx = headers.findIndex((h) => /^번호$|^번$|출석번호|학번/.test(h));
+      const gradeHdrIdx = headers.findIndex((h) => /^(?:학생)?학년$/.test(h));
+      const classHdrIdx = headers.findIndex((h) => /^(?:반|학급|반명|학급명|소속반)$/.test(h));
+      const gradeClassHdrIdx = headers.findIndex((h) => /^학년[/·\\s-]*반$/.test(h));
+      const noHdrIdx = headers.findIndex((h) => /^(?:번호|번|출석번호|학번|학생번호)$|학년[/·\\s-]*반[/·\\s-]*번호/.test(h));
       const textHdrIdx = isNugaMode
         ? headers.findIndex((h) => isNugaOnlyHeader(h))
         : headers.findIndex((h) => !isNugaOnlyHeader(h) && hintRe.test(h));
@@ -561,11 +750,20 @@ async function readNeisRosterFromView(webContents, options = {}) {
           const nameCell = findCellByHdr(cells, nameHdrIdx);
           const nameVal = nameCell ? clean(nameCell.textContent) : '';
           if (!nameVal || !isKoreanName(nameVal)) continue;
+          const gradeCell = findCellByHdr(cells, gradeHdrIdx);
+          const classCell = findCellByHdr(cells, gradeClassHdrIdx >= 0 ? gradeClassHdrIdx : classHdrIdx);
           const noCell = findCellByHdr(cells, noHdrIdx);
-          const noVal = noCell ? clean(noCell.textContent).replace(/[^0-9]/g, '') : '';
+          const idParts = parseIdParts(
+            noCell ? clean(noCell.textContent) : '',
+            gradeCell ? clean(gradeCell.textContent) : '',
+            classCell ? clean(classCell.textContent) : '',
+          );
+          const gradeVal = idParts.grade;
+          const classVal = idParts.classNo;
+          const noVal = idParts.no;
           let textVal = '';
           const textCell = findCellByHdr(cells, textHdrIdx);
-          if (textCell && textCell !== noCell && textCell !== nameCell) {
+          if (textCell && textCell !== noCell && textCell !== nameCell && textCell !== gradeCell && textCell !== classCell) {
             const ta = textCell.querySelector('textarea, input');
             const cand = ta ? cleanKeepLines(ta.value) : cleanKeepLines(textCell.textContent);
             if (!/^\\d{1,4}$/.test(cand)) textVal = cand;
@@ -578,10 +776,10 @@ async function readNeisRosterFromView(webContents, options = {}) {
               if (cand && !/^\\d{1,4}$/.test(cand)) textVal = cand;
             }
           }
-          const key = (noVal || '0') + ':' + nameVal;
+          const key = [gradeVal, classVal, noVal || '0', nameVal].join(':');
           visibleKeys.push(key);
           if (!map.has(key)) {
-            map.set(key, { no: noVal || String(map.size + 1), name: nameVal, keywords: '', text: textVal, date: '' });
+            map.set(key, { grade: gradeVal, classNo: classVal, no: noVal || String(map.size + 1), name: nameVal, keywords: '', text: textVal, date: '' });
             added++;
           } else if (textVal && !map.get(key).text) {
             map.get(key).text = textVal;
@@ -655,7 +853,10 @@ async function readNeisRosterFromView(webContents, options = {}) {
       const ths = Array.from(tbl.querySelectorAll('thead th, [role="columnheader"]')).map((el) => clean(el.textContent));
       const nameColIdx = ths.findIndex((h) => /성명|이름|학생명/.test(h));
       if (nameColIdx === -1) continue;
-      const noColIdx = ths.findIndex((h) => /^번호$|^번$|출석번호|학번/.test(h));
+      const gradeColIdx = ths.findIndex((h) => /^(?:학생)?학년$/.test(h));
+      const classColIdx = ths.findIndex((h) => /^(?:반|학급|반명|학급명|소속반)$/.test(h));
+      const gradeClassColIdx = ths.findIndex((h) => /^학년[/·\\s-]*반$/.test(h));
+      const noColIdx = ths.findIndex((h) => /^(?:번호|번|출석번호|학번|학생번호)$|학년[/·\\s-]*반[/·\\s-]*번호/.test(h));
       const textColIdx = ths.findIndex((h) => /세부능력|특기사항|행동특성|종합의견|활동내용|누가기록|내용/.test(h));
 
       const students = [];
@@ -666,22 +867,31 @@ async function readNeisRosterFromView(webContents, options = {}) {
         if (cells.length <= nameColIdx) continue;
         const nameVal = clean(cells[nameColIdx].textContent);
         if (!isKoreanName(nameVal)) continue;
-        const noVal = noColIdx >= 0 && cells[noColIdx] ? clean(cells[noColIdx].textContent).replace(/[^0-9]/g, '') : String(students.length + 1);
+        const idParts = parseIdParts(
+          noColIdx >= 0 && cells[noColIdx] ? clean(cells[noColIdx].textContent) : '',
+          gradeColIdx >= 0 && cells[gradeColIdx] ? clean(cells[gradeColIdx].textContent) : '',
+          (gradeClassColIdx >= 0 && cells[gradeClassColIdx]
+            ? clean(cells[gradeClassColIdx].textContent)
+            : (classColIdx >= 0 && cells[classColIdx] ? clean(cells[classColIdx].textContent) : '')),
+        );
+        const gradeVal = idParts.grade;
+        const classVal = idParts.classNo;
+        const noVal = idParts.no || String(students.length + 1);
         let textVal = '';
         if (textColIdx >= 0 && cells[textColIdx]) {
           const ta = cells[textColIdx].querySelector('textarea, input');
           textVal = ta ? cleanKeepLines(ta.value) : cleanKeepLines(cells[textColIdx].textContent);
         }
-        const key = noVal + ':' + nameVal;
+        const key = [gradeVal, classVal, noVal, nameVal].join(':');
         if (seen.has(key)) continue;
         seen.add(key);
-        students.push({ no: noVal || String(students.length + 1), name: nameVal, keywords: '', text: textVal, date: '' });
+        students.push({ grade: gradeVal, classNo: classVal, no: noVal, name: nameVal, keywords: '', text: textVal, date: '' });
       }
       if (students.length > 0) return { ok: true, source: 'table', students: sortStudents(students) };
     }
 
     return { ok: false, students: [], debug: (cprRes && cprRes.debug) || null };
-  })(${JSON.stringify({ mode, isNugaMode, columnHints, fastCprOnly })})`;
+  })(${JSON.stringify({ mode, subArea, isNugaMode, isClubMode, columnHints, fastCprOnly })})`;
 
   let bestRes = null;
   let lastDebugRes = null;
@@ -720,7 +930,15 @@ async function fillSingleNeisStudentInView(webContents, student, options = {}) {
   const isNugaMode = mode === 'creativeNuga' || mode === 'behaviorNuga';
 
   const targetName = String((student && student.name) || '').trim();
-  const targetNo = String((student && student.no) || '').replace(/[^0-9]/g, '').trim();
+  const targetIdParts = parseStudentIdParts(
+    (student && student.no) || '',
+    (student && student.grade) || '',
+    (student && student.classNo) || '',
+  );
+  const targetGrade = targetIdParts.grade;
+  const targetClassNo = targetIdParts.classNo;
+  const targetNo = targetIdParts.no;
+  const targetIdLabel = formatStudentNo(targetIdParts);
   const inputText = String((student && student.text) || '').trim();
   const inputDate = String((student && student.date) || '').trim();
 
@@ -798,26 +1016,80 @@ async function fillSingleNeisStudentInView(webContents, student, options = {}) {
           };
 
           let nameCol = '';
+          let gradeCol = '';
+          let gradeCellIdx = -1;
+          let classCol = '';
+          let classCellIdx = -1;
+          let gradeClassCol = '';
+          let gradeClassCellIdx = -1;
           let noCol = '';
+          let noCellIdx = -1;
           let textCol = '';
           let dateCol = '';
           let textCellIdx = -1;
           const isSummaryOnlyHeader = (h) => /종합의견|특기사항|세부능력/.test(h) && !/누가/.test(h);
           const isSummaryOnlyColName = (c) => /spabl|spcl|setuk|genrl.*opnn|cmpr.*opnn|opnnCn|speclActSpabl/i.test(c) && !/nuga|acmlt|rcrd|obsrv/i.test(c);
           const isNugaTextColName = (c) => /nuga(?!sum|cnt|count)|acmlt.*cn|obsrv.*cn|rcrd.*cn|rcord.*cn|bhvr.*nuga|act.*rcrd|nuga.*cn/i.test(c);
+          const normGrade = (raw) => { const s = clean(raw).replace(/학년$/g, '').trim(); const m = s.match(/^0*([1-9])$/); return m ? m[1] : ''; };
+          const normClass = (raw) => { const s = clean(raw).replace(/(?:반|학급)$/g, '').trim(); if (!s) return ''; if (/^\\d+$/.test(s)) { const n = parseInt(s, 10); return n >= 1 && n <= 99 ? String(n) : ''; } return s.length <= 4 ? s : ''; };
+          const normNo = (raw) => { const s = clean(raw).replace(/번$/g, '').trim(); const m = s.match(/^0*(\\d{1,3})$/); return m ? String(parseInt(m[1], 10)) : s.replace(/[^0-9]/g, ''); };
+          const parseIdParts = (rawNo, rawGrade, rawClassNo) => {
+            let grade = normGrade(rawGrade);
+            let classNo = normClass(rawClassNo);
+            if (!grade && rawClassNo) {
+              const gc = clean(rawClassNo);
+              const mGcKo = gc.match(/^(\\d{1,2})\\s*학년\\s*([0-9가-힣A-Za-z]{1,4})\\s*반?$/);
+              const mGcDash = gc.match(/^([1-9])\\s*[-/.·]\\s*(\\d{1,2})$/);
+              if (mGcKo) { grade = normGrade(mGcKo[1]); classNo = normClass(mGcKo[2]); }
+              else if (mGcDash) { grade = normGrade(mGcDash[1]); classNo = normClass(mGcDash[2]); }
+            }
+            let no = '';
+            const ns = clean(rawNo);
+            if (ns) {
+              const mKo = ns.match(/^(\\d{1,2})\\s*학년\\s*([0-9가-힣A-Za-z]{1,4})\\s*반\\s*(\\d{1,3})\\s*번?$/);
+              const mDash = ns.match(/^([1-9])\\s*[-/.·]\\s*([0-9가-힣A-Za-z]{1,4})\\s*[-/.·\\s]\\s*(\\d{1,3})\\s*번?$/);
+              const mClsNo = ns.match(/^([0-9가-힣A-Za-z]{1,4})\\s*반\\s*(\\d{1,3})\\s*번?$/);
+              const m5 = (!grade && !classNo) ? ns.match(/^([1-6])(\\d{2})(\\d{2})$/) : null;
+              const m4 = (!grade && !classNo) ? ns.match(/^([1-6])([1-9])(\\d{2})$/) : null;
+              if (mKo) { if (!grade) grade = normGrade(mKo[1]); if (!classNo) classNo = normClass(mKo[2]); no = normNo(mKo[3]); }
+              else if (mDash) { if (!grade) grade = normGrade(mDash[1]); if (!classNo) classNo = normClass(mDash[2]); no = normNo(mDash[3]); }
+              else if (mClsNo) { if (!classNo) classNo = normClass(mClsNo[1]); no = normNo(mClsNo[2]); }
+              else if (m5 && parseInt(m5[2], 10) >= 1 && parseInt(m5[2], 10) <= 30 && parseInt(m5[3], 10) >= 1 && parseInt(m5[3], 10) <= 60) {
+                grade = m5[1]; classNo = String(parseInt(m5[2], 10)); no = String(parseInt(m5[3], 10));
+              } else if (m4 && parseInt(m4[3], 10) >= 1 && parseInt(m4[3], 10) <= 60) {
+                grade = m4[1]; classNo = m4[2]; no = String(parseInt(m4[3], 10));
+              } else no = normNo(ns);
+            }
+            return { grade, classNo, no };
+          };
 
           for (const m of colMeta) {
-            if (!nameCol && /성명|이름|학생명/.test(m.header)) nameCol = m.colName;
-            if (!noCol && /^번호$|^번$|출석번호|학번/.test(m.header)) noCol = m.colName;
-            if (!dateCol && /일자|날짜|활동일|관찰일/.test(m.header)) dateCol = m.colName;
+            const h = clean(m.header);
+            if (!nameCol && /성명|이름|학생명/.test(h)) nameCol = m.colName;
+            if (!gradeCol && /^(?:학생)?학년$/.test(h)) { gradeCol = m.colName; gradeCellIdx = m.cellIdx; }
+            if (!classCol && /^(?:반|학급|반명|학급명|소속반)$/.test(h)) { classCol = m.colName; classCellIdx = m.cellIdx; }
+            if (!gradeClassCol && /^학년[/·\\s-]*반$/.test(h)) { gradeClassCol = m.colName; gradeClassCellIdx = m.cellIdx; }
+            if (!noCol && /^(?:번호|번|출석번호|학번|학생번호)$|학년[/·\\s-]*반[/·\\s-]*번호/.test(h)) { noCol = m.colName; noCellIdx = m.cellIdx; }
+            if (!dateCol && /일자|날짜|활동일|관찰일/.test(h)) dateCol = m.colName;
           }
           if (!nameCol) nameCol = dsCols.find((c) => /stuFlnm|flnm|stuNm|stdntNm|korNm/i.test(c)) || '';
-          if (!noCol) noCol = dsCols.find((c) => /clsNo|stuNo|atndNo|atndncNo|stdntNo|sn$/i.test(c)) || '';
+          if (!gradeCol && !gradeClassCol) {
+            gradeCol = dsCols.find((c) => c !== nameCol && c !== noCol && /(?:ordGrd|stuGrd|schlGrd|curGrd|grdNm|grdCd|shyr|^grd$|grade)/i.test(c) && !/ayr|schyr|year|acYr/i.test(c)) || '';
+          }
+          if (!classCol && !gradeClassCol) {
+            classCol = dsCols.find((c) => c !== nameCol && c !== noCol && c !== gradeCol && !/dddepNm/i.test(c) && /(?:clsNm|clsCd|classNm|classNo|banNm|clrmNm|clrmCd|^ban$|^cls$)/i.test(c)) || '';
+          }
+          const isIdCol = (c) => c === nameCol || c === noCol || c === gradeCol || c === classCol || c === gradeClassCol;
+          if (!noCol) {
+            noCol = dsCols.find((c) => !isIdCol(c) && /atndNo|atndncNo|stuNo|stdntNo|stdntNum|schlNo/i.test(c))
+              || dsCols.find((c) => !isIdCol(c) && /clsNo|sn$/i.test(c))
+              || '';
+          }
           if (!dateCol) dateCol = dsCols.find((c) => /actYmd|obsrvYmd|rcrdYmd|nugaYmd|allTiYmd|ymd$/i.test(c) && !/brdt|birth/i.test(c)) || '';
 
           if (cfg.isNugaMode) {
             for (const m of colMeta) {
-              if (m.colName === nameCol || m.colName === noCol || isNumericOrCodeCol(m.colName)) continue;
+              if (isIdCol(m.colName) || isNumericOrCodeCol(m.colName)) continue;
               if (isSummaryOnlyHeader(m.header) || isSummaryOnlyColName(m.colName)) continue;
               if (/누가|관찰내용|기록내용|활동내용/.test(m.header)) {
                 textCol = m.colName;
@@ -826,11 +1098,11 @@ async function fillSingleNeisStudentInView(webContents, student, options = {}) {
               }
             }
             if (!textCol) {
-              textCol = dsCols.find((c) => c !== nameCol && c !== noCol && !isNumericOrCodeCol(c) && isNugaTextColName(c)) || '';
+              textCol = dsCols.find((c) => !isIdCol(c) && !isNumericOrCodeCol(c) && isNugaTextColName(c)) || '';
             }
           } else {
             for (const m of colMeta) {
-              if (m.colName === nameCol || m.colName === noCol) continue;
+              if (isIdCol(m.colName)) continue;
               if (/누가/.test(m.header)) continue;
               if (hintRe.test(m.header) && !isNumericOrCodeCol(m.colName)) {
                 textCol = m.colName;
@@ -839,20 +1111,37 @@ async function fillSingleNeisStudentInView(webContents, student, options = {}) {
               }
             }
             if (!textCol) {
-              textCol = dsCols.find((c) => c !== nameCol && c !== noCol && !isNumericOrCodeCol(c) && !isNugaTextColName(c) && /spabl|spcl|setuk|sbjt.*cn|bhvr.*cn|act.*cn|atnd.*cn|dtl.*cn|cmpr.*cn|opnn.*cn|cn$|cntn/i.test(c)) || '';
+              textCol = dsCols.find((c) => !isIdCol(c) && !isNumericOrCodeCol(c) && !isNugaTextColName(c) && /spabl|spcl|setuk|sbjt.*cn|bhvr.*cn|act.*cn|atnd.*cn|dtl.*cn|cmpr.*cn|opnn.*cn|cn$|cntn/i.test(c)) || '';
             }
           }
           if (!nameCol) continue;
+
+          const readCellOrDs = (r, row, colName, cellIdx) => {
+            let v = colName ? clean(row[colName]) : '';
+            if ((!v || v.length > 6) && cellIdx >= 0 && typeof ctrl.getCellText === 'function') {
+              try { const ct = clean(ctrl.getCellText(r, cellIdx)); if (ct) v = ct; } catch {}
+            }
+            return v;
+          };
 
           let bestIdx = -1;
           let bestScore = 0;
           for (let r = 0; r < rowCount; r++) {
             const row = ds.getRowData(r) || {};
             if (clean(row[nameCol]) !== cfg.targetName) continue;
-            const rNo = noCol ? clean(row[noCol]).replace(/[^0-9]/g, '') : '';
+            const rp = parseIdParts(
+              readCellOrDs(r, row, noCol, noCellIdx),
+              readCellOrDs(r, row, gradeCol, gradeCellIdx),
+              gradeClassCol ? readCellOrDs(r, row, gradeClassCol, gradeClassCellIdx) : readCellOrDs(r, row, classCol, classCellIdx),
+            );
+            // 학년 또는 반이 양쪽 다 존재하는데 불일치하면 동명이인 오입력 방지를 위해 즉시 제외!
+            if (cfg.targetGrade && rp.grade && rp.grade !== cfg.targetGrade) continue;
+            if (cfg.targetClassNo && rp.classNo && rp.classNo !== cfg.targetClassNo) continue;
             let sc = 100;
-            if (cfg.targetNo && rNo) {
-              if (Number(rNo) === Number(cfg.targetNo)) sc += 200;
+            if (cfg.targetGrade && rp.grade && rp.grade === cfg.targetGrade) sc += 150;
+            if (cfg.targetClassNo && rp.classNo && rp.classNo === cfg.targetClassNo) sc += 150;
+            if (cfg.targetNo && rp.no) {
+              if (Number(rp.no) === Number(cfg.targetNo)) sc += 200;
               else sc -= 50;
             }
             if (sc > bestScore) { bestScore = sc; bestIdx = r; }
@@ -900,7 +1189,7 @@ async function fillSingleNeisStudentInView(webContents, student, options = {}) {
     } catch {
       return { found: false };
     }
-  })(${JSON.stringify({ targetName, targetNo, columnHints, fillStrategy, inputText, inputDate, isNugaMode })})`;
+  })(${JSON.stringify({ targetName, targetGrade, targetClassNo, targetNo, columnHints, fillStrategy, inputText, inputDate, isNugaMode })})`;
 
   for (const frame of frames) {
     const cprRes = await execInFrame(frame, cprFillScript, 2000);
@@ -949,7 +1238,41 @@ async function fillSingleNeisStudentInView(webContents, student, options = {}) {
       el.dispatchEvent(new MouseEvent('click', { ...common, buttons: 0 }));
     };
 
-    const matchRowInContainer = (rows, nameColIdx, noColIdx, textColIdx, cellSel) => {
+    const normGrade = (raw) => { const s = clean(raw).replace(/학년$/g, '').trim(); const m = s.match(/^0*([1-9])$/); return m ? m[1] : ''; };
+    const normClass = (raw) => { const s = clean(raw).replace(/(?:반|학급)$/g, '').trim(); if (!s) return ''; if (/^\\d+$/.test(s)) { const n = parseInt(s, 10); return n >= 1 && n <= 99 ? String(n) : ''; } return s.length <= 4 ? s : ''; };
+    const normNo = (raw) => { const s = clean(raw).replace(/번$/g, '').trim(); const m = s.match(/^0*(\\d{1,3})$/); return m ? String(parseInt(m[1], 10)) : s.replace(/[^0-9]/g, ''); };
+    const parseIdParts = (rawNo, rawGrade, rawClassNo) => {
+      let grade = normGrade(rawGrade);
+      let classNo = normClass(rawClassNo);
+      if (!grade && rawClassNo) {
+        const gc = clean(rawClassNo);
+        const mGcKo = gc.match(/^(\\d{1,2})\\s*학년\\s*([0-9가-힣A-Za-z]{1,4})\\s*반?$/);
+        const mGcDash = gc.match(/^([1-9])\\s*[-/.·]\\s*(\\d{1,2})$/);
+        if (mGcKo) { grade = normGrade(mGcKo[1]); classNo = normClass(mGcKo[2]); }
+        else if (mGcDash) { grade = normGrade(mGcDash[1]); classNo = normClass(mGcDash[2]); }
+      }
+      let no = '';
+      const ns = clean(rawNo);
+      if (ns) {
+        const mKo = ns.match(/^(\\d{1,2})\\s*학년\\s*([0-9가-힣A-Za-z]{1,4})\\s*반\\s*(\\d{1,3})\\s*번?$/);
+        const mDash = ns.match(/^([1-9])\\s*[-/.·]\\s*([0-9가-힣A-Za-z]{1,4})\\s*[-/.·\\s]\\s*(\\d{1,3})\\s*번?$/);
+        const mClsNo = ns.match(/^([0-9가-힣A-Za-z]{1,4})\\s*반\\s*(\\d{1,3})\\s*번?$/);
+        const m5 = (!grade && !classNo) ? ns.match(/^([1-6])(\\d{2})(\\d{2})$/) : null;
+        const m4 = (!grade && !classNo) ? ns.match(/^([1-6])([1-9])(\\d{2})$/) : null;
+        if (mKo) { if (!grade) grade = normGrade(mKo[1]); if (!classNo) classNo = normClass(mKo[2]); no = normNo(mKo[3]); }
+        else if (mDash) { if (!grade) grade = normGrade(mDash[1]); if (!classNo) classNo = normClass(mDash[2]); no = normNo(mDash[3]); }
+        else if (mClsNo) { if (!classNo) classNo = normClass(mClsNo[1]); no = normNo(mClsNo[2]); }
+        else if (m5 && parseInt(m5[2], 10) >= 1 && parseInt(m5[2], 10) <= 30 && parseInt(m5[3], 10) >= 1 && parseInt(m5[3], 10) <= 60) {
+          grade = m5[1]; classNo = String(parseInt(m5[2], 10)); no = String(parseInt(m5[3], 10));
+        } else if (m4 && parseInt(m4[3], 10) >= 1 && parseInt(m4[3], 10) <= 60) {
+          grade = m4[1]; classNo = m4[2]; no = String(parseInt(m4[3], 10));
+        } else no = normNo(ns);
+      }
+      return { grade, classNo, no };
+    };
+
+    const matchRowInContainer = (rows, colIdxMap, cellSel) => {
+      const { nameColIdx, gradeColIdx, classColIdx, gradeClassColIdx, noColIdx, textColIdx } = colIdxMap;
       let bestRow = null;
       let bestScore = 0;
       let bestCells = null;
@@ -960,10 +1283,20 @@ async function fillSingleNeisStudentInView(webContents, student, options = {}) {
         if (cells.length <= nameColIdx) continue;
         const rName = clean(cells[nameColIdx].textContent);
         if (rName !== cfg.targetName) continue;
-        const rNo = noColIdx >= 0 && cells[noColIdx] ? clean(cells[noColIdx].textContent).replace(/[^0-9]/g, '') : '';
+        const rp = parseIdParts(
+          noColIdx >= 0 && cells[noColIdx] ? clean(cells[noColIdx].textContent) : '',
+          gradeColIdx >= 0 && cells[gradeColIdx] ? clean(cells[gradeColIdx].textContent) : '',
+          (gradeClassColIdx >= 0 && cells[gradeClassColIdx]
+            ? clean(cells[gradeClassColIdx].textContent)
+            : (classColIdx >= 0 && cells[classColIdx] ? clean(cells[classColIdx].textContent) : '')),
+        );
+        if (cfg.targetGrade && rp.grade && rp.grade !== cfg.targetGrade) continue;
+        if (cfg.targetClassNo && rp.classNo && rp.classNo !== cfg.targetClassNo) continue;
         let score = 100;
-        if (cfg.targetNo && rNo) {
-          if (Number(rNo) === Number(cfg.targetNo)) score += 200;
+        if (cfg.targetGrade && rp.grade && rp.grade === cfg.targetGrade) score += 150;
+        if (cfg.targetClassNo && rp.classNo && rp.classNo === cfg.targetClassNo) score += 150;
+        if (cfg.targetNo && rp.no) {
+          if (Number(rp.no) === Number(cfg.targetNo)) score += 200;
           else score -= 50;
         }
         if (score > bestScore) {
@@ -1000,20 +1333,36 @@ async function fillSingleNeisStudentInView(webContents, student, options = {}) {
     };
 
     const hintRe = new RegExp(cfg.columnHints.join('|'), 'i');
+    const buildColIdxMap = (headers) => ({
+      nameColIdx: headers.findIndex((h) => /성명|이름|학생명/.test(h)),
+      gradeColIdx: headers.findIndex((h) => /^(?:학생)?학년$/.test(h)),
+      classColIdx: headers.findIndex((h) => /^(?:반|학급|반명|학급명|소속반)$/.test(h)),
+      gradeClassColIdx: headers.findIndex((h) => /^학년[/·\\s-]*반$/.test(h)),
+      noColIdx: headers.findIndex((h) => /^(?:번호|번|출석번호|학번|학생번호)$|학년[/·\\s-]*반[/·\\s-]*번호/.test(h)),
+      textColIdx: headers.findIndex((h) => hintRe.test(h)),
+    });
 
     // 1) eXBuilder6 .cl-grid (현재 보이는 행 먼저 확인 → 없으면 가상 스크롤로 위→아래 탐색)
     const clGrids = Array.from(document.querySelectorAll('.cl-grid')).filter(isVis);
     for (let gi = 0; gi < clGrids.length; gi++) {
       const g = clGrids[gi];
-      const headers = Array.from(g.querySelectorAll('.cl-grid-header .cl-grid-cell')).map((c) => clean(c.textContent));
-      const nameColIdx = headers.findIndex((h) => /성명|이름|학생명/.test(h));
-      if (nameColIdx === -1) continue;
-      const noColIdx = headers.findIndex((h) => /^번호$|^번$|출석번호|학번/.test(h));
-      const textColIdx = headers.findIndex((h) => hintRe.test(h));
+      const allHdrCells = Array.from(g.querySelectorAll('.cl-grid-header .cl-grid-cell')).filter(isVis);
+      const leafHdrs = allHdrCells.filter((c) => {
+        const r = c.getBoundingClientRect();
+        return !allHdrCells.some((o) => {
+          if (o === c) return false;
+          const or = o.getBoundingClientRect();
+          return or.top >= r.bottom - 2 && or.left < r.right - 2 && or.right > r.left + 2;
+        });
+      });
+      leafHdrs.sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left);
+      const headers = (leafHdrs.length > 0 ? leafHdrs : allHdrCells).map((c) => clean(c.textContent));
+      const colIdxMap = buildColIdxMap(headers);
+      if (colIdxMap.nameColIdx === -1) continue;
 
       const tryMatchNow = () => {
         const rows = g.querySelectorAll('.cl-grid-detail .cl-grid-row, .cl-grid-body .cl-grid-row');
-        return matchRowInContainer(rows, nameColIdx, noColIdx, textColIdx, '.cl-grid-cell');
+        return matchRowInContainer(rows, colIdxMap, '.cl-grid-cell');
       };
 
       let m = tryMatchNow();
@@ -1065,17 +1414,15 @@ async function fillSingleNeisStudentInView(webContents, student, options = {}) {
     for (let ti = 0; ti < tables.length; ti++) {
       const tbl = tables[ti];
       const headers = Array.from(tbl.querySelectorAll('thead th, [role="columnheader"]')).map((c) => clean(c.textContent));
-      const nameColIdx = headers.findIndex((h) => /성명|이름|학생명/.test(h));
-      if (nameColIdx === -1) continue;
-      const noColIdx = headers.findIndex((h) => /^번호$|^번$|출석번호|학번/.test(h));
-      const textColIdx = headers.findIndex((h) => hintRe.test(h));
+      const colIdxMap = buildColIdxMap(headers);
+      if (colIdxMap.nameColIdx === -1) continue;
       const rows = tbl.querySelectorAll('tbody tr, [role="row"]');
-      const m = matchRowInContainer(rows, nameColIdx, noColIdx, textColIdx, 'td, [role="gridcell"]');
+      const m = matchRowInContainer(rows, colIdxMap, 'td, [role="gridcell"]');
       if (m) return { ...m, gridType: 'table' };
     }
 
     return { found: false };
-  })(${JSON.stringify({ targetName, targetNo, columnHints })})`;
+  })(${JSON.stringify({ targetName, targetGrade, targetClassNo, targetNo, columnHints })})`;
 
   let matchedFrame = null;
   let locRes = null;
@@ -1089,7 +1436,7 @@ async function fillSingleNeisStudentInView(webContents, student, options = {}) {
   }
 
   if (!matchedFrame || !locRes) {
-    return { ok: false, status: 'not_found', reason: `화면에서 '${targetNo ? `${targetNo}번 ` : ''}${targetName}' 행을 찾지 못함` };
+    return { ok: false, status: 'not_found', reason: `화면에서 '${targetIdLabel ? `${targetIdLabel} ` : ''}${targetName}' 행을 찾지 못함` };
   }
 
   // 신뢰 클릭 보강 (eXBuilder6 행 선택 이벤트 확실히 발동)

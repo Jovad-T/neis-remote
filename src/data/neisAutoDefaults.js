@@ -115,6 +115,133 @@ const QUICK_COMMON_PHRASES = {
   ],
 };
 
+// ==================== 학년 · 반 · 번호 파싱 및 포맷 공용 유틸 ====================
+function normalizeGradeToken(raw) {
+  const s = String(raw ?? '').trim().replace(/학년$/g, '').trim();
+  if (!s) return '';
+  const m = s.match(/^0*([1-9])$/);
+  return m ? m[1] : '';
+}
+
+function normalizeClassToken(raw) {
+  const s = String(raw ?? '').trim().replace(/(?:반|학급)$/g, '').trim();
+  if (!s) return '';
+  if (/^\d+$/.test(s)) {
+    const n = parseInt(s, 10);
+    return n >= 1 && n <= 99 ? String(n) : '';
+  }
+  return s.length <= 4 ? s : '';
+}
+
+function normalizeNoToken(raw) {
+  const s = String(raw ?? '').trim().replace(/번$/g, '').trim();
+  if (!s) return '';
+  const m = s.match(/^0*(\d{1,3})$/);
+  return m ? String(parseInt(m[1], 10)) : s.replace(/[^0-9]/g, '');
+}
+
+/**
+ * 학년·반·번호를 개별 필드 또는 결합 문자열('1-3-4', '1학년 3반 4번', '10304', '1304', '3반 4번')에서 파싱
+ */
+function parseStudentIdParts(rawNo = '', rawGrade = '', rawClassNo = '') {
+  let grade = normalizeGradeToken(rawGrade);
+  let classNo = normalizeClassToken(rawClassNo);
+  const noStr = String(rawNo ?? '').trim();
+
+  // rawClassNo에 '1-3' 또는 '1학년 3반'처럼 학년+반이 같이 들어온 경우 분리
+  if (!grade && rawClassNo) {
+    const gcStr = String(rawClassNo).trim();
+    const mGcKo = gcStr.match(/^(\d{1,2})\s*학년\s*([0-9가-힣A-Za-z]{1,4})\s*반?$/);
+    const mGcDash = gcStr.match(/^([1-9])\s*[-/.·]\s*(\d{1,2})$/);
+    if (mGcKo) {
+      grade = normalizeGradeToken(mGcKo[1]);
+      classNo = normalizeClassToken(mGcKo[2]);
+    } else if (mGcDash) {
+      grade = normalizeGradeToken(mGcDash[1]);
+      classNo = normalizeClassToken(mGcDash[2]);
+    }
+  }
+
+  let no = '';
+  if (noStr) {
+    // 1) '1학년 3반 4번' / '1학년3반4'
+    const mKo = noStr.match(/^(\d{1,2})\s*학년\s*([0-9가-힣A-Za-z]{1,4})\s*반\s*(\d{1,3})\s*번?$/);
+    // 2) '1-3-4' / '1/3/4' / '1.3.4' / '1-03-04' / '1-3 4번'
+    const mDash = noStr.match(/^([1-9])\s*[-/.·]\s*([0-9가-힣A-Za-z]{1,4})\s*[-/.·\s]\s*(\d{1,3})\s*번?$/);
+    // 3) '3반 4번' (반+번호)
+    const mClsNo = noStr.match(/^([0-9가-힣A-Za-z]{1,4})\s*반\s*(\d{1,3})\s*번?$/);
+    // 4) 5자리 학번 (예: 10304 -> 1-3-4, 21115 -> 2-11-15)
+    const m5 = (!grade && !classNo) ? noStr.match(/^([1-6])(\d{2})(\d{2})$/) : null;
+    // 5) 4자리 학번 (예: 1304 -> 1-3-4, 연도 2026 등은 2번째 자리가 0이므로 제외)
+    const m4 = (!grade && !classNo) ? noStr.match(/^([1-6])([1-9])(\d{2})$/) : null;
+
+    if (mKo) {
+      if (!grade) grade = normalizeGradeToken(mKo[1]);
+      if (!classNo) classNo = normalizeClassToken(mKo[2]);
+      no = normalizeNoToken(mKo[3]);
+    } else if (mDash) {
+      if (!grade) grade = normalizeGradeToken(mDash[1]);
+      if (!classNo) classNo = normalizeClassToken(mDash[2]);
+      no = normalizeNoToken(mDash[3]);
+    } else if (mClsNo) {
+      if (!classNo) classNo = normalizeClassToken(mClsNo[1]);
+      no = normalizeNoToken(mClsNo[2]);
+    } else if (m5 && parseInt(m5[2], 10) >= 1 && parseInt(m5[2], 10) <= 30 && parseInt(m5[3], 10) >= 1 && parseInt(m5[3], 10) <= 60) {
+      grade = m5[1];
+      classNo = String(parseInt(m5[2], 10));
+      no = String(parseInt(m5[3], 10));
+    } else if (m4 && parseInt(m4[3], 10) >= 1 && parseInt(m4[3], 10) <= 60) {
+      grade = m4[1];
+      classNo = m4[2];
+      no = String(parseInt(m4[3], 10));
+    } else {
+      no = normalizeNoToken(noStr);
+    }
+  }
+
+  return { grade, classNo, no };
+}
+
+function formatStudentNo(st) {
+  if (!st) return '';
+  const { grade, classNo, no } = parseStudentIdParts(st.no, st.grade, st.classNo);
+  if (grade && classNo && no) return `${grade}-${classNo}-${no}`;
+  if (grade && classNo) return `${grade}-${classNo}`;
+  if (classNo && no) return `${classNo}-${no}`;
+  if (grade && no) return `${grade}-${no}`;
+  return no || String(st.no || '').trim();
+}
+
+function formatStudentLabel(st) {
+  if (!st) return '';
+  const { grade, classNo, no } = parseStudentIdParts(st.no, st.grade, st.classNo);
+  const name = String(st.name || '').trim() || '이름없음';
+  if (grade && classNo) return `${grade}-${classNo}-${no || '?'} ${name}`;
+  if (classNo) return `${classNo}반 ${no ? `${no}번 ` : ''}${name}`;
+  return `${no ? `${no}번 ` : ''}${name}`;
+}
+
+function compareStudentId(a, b) {
+  const cmpPart = (va, vb) => {
+    const sa = String(va || '').trim();
+    const sb = String(vb || '').trim();
+    if (!sa && !sb) return 0;
+    if (!sa) return 1;
+    if (!sb) return -1;
+    const na = parseInt(sa.replace(/[^0-9]/g, ''), 10);
+    const nb = parseInt(sb.replace(/[^0-9]/g, ''), 10);
+    if (!Number.isNaN(na) && !Number.isNaN(nb) && na !== nb) return na - nb;
+    return sa.localeCompare(sb, 'ko');
+  };
+  const pa = parseStudentIdParts(a && a.no, a && a.grade, a && a.classNo);
+  const pb = parseStudentIdParts(b && b.no, b && b.grade, b && b.classNo);
+  const gDiff = cmpPart(pa.grade, pb.grade);
+  if (gDiff !== 0) return gDiff;
+  const cDiff = cmpPart(pa.classNo, pb.classNo);
+  if (cDiff !== 0) return cDiff;
+  return cmpPart(pa.no, pb.no);
+}
+
 // ==================== 4세대 나이스 정확한 3-Byte 계산기 ====================
 // 한글/한자/전각(코드 > 0x7F): 3 Byte, 영문/숫자/공백/반각기호: 1 Byte, 줄바꿈(\n): 2 Byte
 function calcNeisBytes(text) {
@@ -645,7 +772,10 @@ function runCrossAuditDatasets(rawDatasets = {}, { creativeSubArea = 'auto', sco
     const rows = Array.isArray(datasets[dom.key]) ? datasets[dom.key] : [];
     const maxBytes = dom.maxBytes || getModeMaxBytes(dom.baseMode, dom.subArea || creativeSubArea);
     rows.forEach((st, idx) => {
-      const no = String((st && st.no) || '').trim();
+      const idParts = parseStudentIdParts((st && st.no) || '', (st && st.grade) || '', (st && st.classNo) || '');
+      const grade = idParts.grade;
+      const classNo = idParts.classNo;
+      const no = idParts.no || String((st && st.no) || '').trim();
       const name = String((st && st.name) || '').trim();
       const status = String((st && st.status) || '').trim();
       const text = String((st && st.text) || '');
@@ -658,6 +788,8 @@ function runCrossAuditDatasets(rawDatasets = {}, { creativeSubArea = 'auto', sco
         modeName: dom.shortName,
         modeFullName: dom.fullName,
         rowIdx: idx,
+        grade,
+        classNo,
         no,
         name,
         status,
@@ -685,29 +817,36 @@ function runCrossAuditDatasets(rawDatasets = {}, { creativeSubArea = 'auto', sco
   for (const mId of allDomainIds) {
     const modeEntries = allEntries.filter((e) => e.modeId === mId);
 
-    // 같은 영역 내 중복 번호/성명 검출용 카운트
+    // 같은 영역 내 중복 번호/성명 검출용 카운트 (동아리 등 혼합 학급은 학년-반-번호 복합 키 기준!)
     const noCounts = new Map();
     const nameCounts = new Map();
+    const getNoKey = (e) => (e.grade || e.classNo ? `${e.grade || ''}-${e.classNo || ''}-${e.no || ''}` : e.no);
+    const getNameKey = (e) => (e.grade || e.classNo ? `${e.grade || ''}-${e.classNo || ''}:${e.name || ''}` : e.name);
     for (const e of modeEntries) {
-      if (e.no) noCounts.set(e.no, (noCounts.get(e.no) || 0) + 1);
-      if (e.name) nameCounts.set(e.name, (nameCounts.get(e.name) || 0) + 1);
+      const nk = getNoKey(e);
+      const nmk = getNameKey(e);
+      if (e.no && nk) noCounts.set(nk, (noCounts.get(nk) || 0) + 1);
+      if (e.name && nmk) nameCounts.set(nmk, (nameCounts.get(nmk) || 0) + 1);
     }
 
     for (const ent of modeEntries) {
       const issues = [];
       const trimmed = ent.text.trim();
+      const entNoKey = getNoKey(ent);
+      const entNoDisp = formatStudentNo(ent);
+      const entNameKey = getNameKey(ent);
 
       // A) 명렬 번호/성명 중복 체크
-      if (ent.no && noCounts.get(ent.no) > 1) {
+      if (ent.no && noCounts.get(entNoKey) > 1) {
         issues.push({
           type: 'cross',
           category: '번호 중복',
           severity: 'warn',
-          match: `${ent.no}번 중복`,
-          tip: `같은 영역(${ent.modeName})에 ${ent.no}번 학생이 2명 이상 있습니다. 명렬 번호를 확인해 주세요.`,
+          match: `${entNoDisp} 중복`,
+          tip: `같은 영역(${ent.modeName})에 ${entNoDisp} 학생이 2명 이상 있습니다. 학년·반·번호를 확인해 주세요.`,
         });
       }
-      if (ent.name && nameCounts.get(ent.name) > 1) {
+      if (ent.name && nameCounts.get(entNameKey) > 1) {
         issues.push({
           type: 'cross',
           category: '성명 중복',
@@ -835,7 +974,7 @@ function runCrossAuditDatasets(rawDatasets = {}, { creativeSubArea = 'auto', sco
           }
 
           if (bestPeer) {
-            const peerLabel = `${bestPeer.no ? `${bestPeer.no}번 ` : ''}${bestPeer.name || '다른 학생'}`;
+            const peerLabel = formatStudentLabel(bestPeer);
             const isHighSim = bestSim >= 72;
             const matchBadge = isHighSim
               ? `${peerLabel} (${bestSim}% 유사)`
@@ -855,7 +994,12 @@ function runCrossAuditDatasets(rawDatasets = {}, { creativeSubArea = 'auto', sco
 
         // F) 동일 학생의 다른 영역 간 교차 중복 점검 (세특 ↔ 행특 ↔ 창체 ↔ 누가)
         if (ent.modeId !== 'attendance' && ent.name && ent.compareText.length >= 40) {
-          const sameStudentEntries = (byStudentName.get(ent.name) || []).filter((o) => o.modeId !== ent.modeId && o.modeId !== 'attendance');
+          const sameStudentEntries = (byStudentName.get(ent.name) || []).filter((o) => {
+            if (o.modeId === ent.modeId || o.modeId === 'attendance') return false;
+            if (ent.grade && o.grade && ent.grade !== o.grade) return false;
+            if (ent.classNo && o.classNo && ent.classNo !== o.classNo) return false;
+            return true;
+          });
           for (const otherArea of sameStudentEntries) {
             let areaShared = '';
             for (const s of ent.sentences) {
@@ -899,6 +1043,8 @@ function runCrossAuditDatasets(rawDatasets = {}, { creativeSubArea = 'auto', sco
         modeName: ent.modeName,
         modeFullName: ent.modeFullName,
         rowIdx: ent.rowIdx,
+        grade: ent.grade || '',
+        classNo: ent.classNo || '',
         no: ent.no,
         name: ent.name,
         status: ent.status || '',
@@ -955,14 +1101,13 @@ function runCrossAuditDatasets(rawDatasets = {}, { creativeSubArea = 'auto', sco
     }
   }
 
-  // 심각(error) → 주의(warn) → 일반(통과·미입력은 번호순 유지!)
+  // 심각(error) → 주의(warn) → 일반(통과·미입력은 학년-반-번호순 유지!)
   results.sort((a, b) => {
     const rank = (x) => (x.errorCount > 0 ? 0 : x.warnCount > 0 ? 1 : 2);
     const diff = rank(a) - rank(b);
     if (diff !== 0) return diff;
-    const na = parseInt(String(a.no || '').replace(/[^0-9]/g, ''), 10);
-    const nb = parseInt(String(b.no || '').replace(/[^0-9]/g, ''), 10);
-    if (!Number.isNaN(na) && !Number.isNaN(nb) && na !== nb) return na - nb;
+    const idDiff = compareStudentId(a, b);
+    if (idDiff !== 0) return idDiff;
     return a.rowIdx - b.rowIdx;
   });
 
@@ -1134,6 +1279,10 @@ module.exports = {
   DEFAULT_NEIS_AUTO_STATE,
   SAMPLE_STUDENTS,
   calcNeisBytes,
+  parseStudentIdParts,
+  formatStudentNo,
+  formatStudentLabel,
+  compareStudentId,
   auditNeisEntry,
   auditNeisTypos,
   autoFixNeisTypos,
