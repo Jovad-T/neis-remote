@@ -2229,7 +2229,7 @@
         $('pmScopeInfo').textContent = checkedSet.size > 0
           ? `대상: 체크된 ${targets.length}명 (일괄)`
           : `대상: 전체 ${targets.length}명 (일괄)`;
-        $('pmResultInput').placeholder = '외부 AI가 생성한 전체 결과를 그대로 붙여넣으세요.\n\n[1|김민준]\n수업에 적극 참여하며 핵심 개념을 논리적으로 정리함.\n\n[2|이서연]\n모둠 활동에서 협력적 태도로 과제를 주도함.';
+        $('pmResultInput').placeholder = '외부 AI가 생성한 전체 결과를 그대로 붙여넣으세요.';
         $('btnApplyPromptResult').textContent = '✅ 매칭된 학생 일괄 적용';
       }
 
