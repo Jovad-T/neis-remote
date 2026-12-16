@@ -2868,6 +2868,11 @@ function registerIpcHandlers() {
     return { ok: true };
   });
 
+  ipcMain.handle('neisAuto:readClipboard', () => ({
+    ok: true,
+    text: clipboard.readText() || '',
+  }));
+
   ipcMain.handle('neisAuto:importFile', async () => {
     const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
       title: '학생 명렬·내용 엑셀(.xlsx) 또는 CSV 파일 불러오기',

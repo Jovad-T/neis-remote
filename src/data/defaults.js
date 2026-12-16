@@ -19,8 +19,8 @@ const COLOR_PRESETS = [
 const THEMES = [
   {
     id: 'cartoon',
-    name: '카툰 파스텔',
-    description: '둥근 테두리와 선명한 파스텔 버튼 (참고 이미지 스타일)',
+    name: '소프트 파스텔',
+    description: '세련된 파스텔 필 버튼과 부드러운 입체감의 기본 테마',
   },
   {
     id: 'modern',

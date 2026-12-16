@@ -6,6 +6,7 @@ contextBridge.exposeInMainWorld('neisAutoApi', {
   importFile: () => ipcRenderer.invoke('neisAuto:importFile'),
   exportCsv: (payload) => ipcRenderer.invoke('neisAuto:exportCsv', payload),
   copyText: (text) => ipcRenderer.invoke('neisAuto:copyText', text),
+  readClipboard: () => ipcRenderer.invoke('neisAuto:readClipboard'),
   navigateMenu: (payload) => ipcRenderer.invoke('neisAuto:navigateMenu', payload),
   readRoster: (payload) => ipcRenderer.invoke('neisAuto:readRoster', payload),
   switchGroup: (payload) => ipcRenderer.invoke('neisAuto:switchGroup', payload),

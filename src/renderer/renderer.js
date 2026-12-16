@@ -1058,7 +1058,6 @@ function bindEvents() {
     }
     neisRemote.openService('portal');
   });
-  $('btnOpenEditor').addEventListener('click', () => openModal('editor'));
   $('btnOpenHome').addEventListener('click', () => neisRemote.openService('home'));
   $('btnQuickReload').addEventListener('click', (e) => neisRemote.refreshApp({ relaunch: Boolean(e.shiftKey) }));
   $('btnDownloads').addEventListener('click', () => {

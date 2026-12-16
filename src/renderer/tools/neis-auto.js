@@ -282,13 +282,107 @@
       pattern: /(?:(?:최우수상|우수상|장려상|대상|금상|은상|동상)\s*(?:을|를)?\s*수상|자격증(?:을|를)?\s*취득)/gi,
       tip: '수상 실적·자격증 취득 자체보다는 활동 과정 중심으로 서술하는 것을 권장합니다.',
     },
+    {
+      category: '사교육 유발 표현',
+      severity: 'warn',
+      pattern: /(?:학원(?:에서|을|에|의)?|과외(?:를|로|에서)?|사교육|선행\s*학습|인강)/gi,
+      tip: '학원·과외·선행학습 등 사교육 유발 표현은 생기부에 기재하지 않습니다.',
+    },
   ];
+
+  // 실시간 본문 빨간 밑줄용 맞춤법·오타·띄어쓰기 사전
+  const LIVE_TYPO_RULES = [
+    { wrong: '됌', fix: '됨', pattern: /됌/g, tip: "맞춤법 오류: '됌' → '됨'" },
+    { wrong: '역활', fix: '역할', pattern: /역활/g, tip: "맞춤법 오류: '역활' → '역할'" },
+    { wrong: '몇일', fix: '며칠', pattern: /몇일/g, tip: "맞춤법 오류: '몇일' → '며칠'" },
+    { wrong: '금새', fix: '금세', pattern: /금새/g, tip: "맞춤법 오류: '금새' → '금세'" },
+    { wrong: '설레임', fix: '설렘', pattern: /설레임/g, tip: "맞춤법 오류: '설레임' → '설렘'" },
+    { wrong: '오랫만', fix: '오랜만', pattern: /오랫만/g, tip: "맞춤법 오류: '오랫만' → '오랜만'" },
+    { wrong: '어떻해', fix: '어떻게', pattern: /어떻해/g, tip: "맞춤법 오류: '어떻해' → '어떻게'" },
+    { wrong: '할려고', fix: '하려고', pattern: /할려고/g, tip: "맞춤법 오류: '할려고' → '하려고'" },
+    { wrong: '갈켜', fix: '가르쳐', pattern: /갈켜/g, tip: "맞춤법 오류: '갈켜' → '가르쳐'" },
+    { wrong: '깨끗히', fix: '깨끗이', pattern: /깨끗히/g, tip: "맞춤법 오류: '깨끗히' → '깨끗이'" },
+    { wrong: '곰곰히', fix: '곰곰이', pattern: /곰곰히/g, tip: "맞춤법 오류: '곰곰히' → '곰곰이'" },
+    { wrong: '일찍히', fix: '일찍이', pattern: /일찍히/g, tip: "맞춤법 오류: '일찍히' → '일찍이'" },
+    { wrong: '일일히', fix: '일일이', pattern: /일일히/g, tip: "맞춤법 오류: '일일히' → '일일이'" },
+    { wrong: '어의없', fix: '어이없', pattern: /어의없/g, tip: "맞춤법 오류: '어의없' → '어이없'" },
+    { wrong: '희안하', fix: '희한하', pattern: /희안하/g, tip: "맞춤법 오류: '희안하' → '희한하'" },
+    { wrong: '문안하', fix: '무난하', pattern: /문안하/g, tip: "맞춤법 오류: '문안하' → '무난하'" },
+    { wrong: '문안히', fix: '무난히', pattern: /문안히/g, tip: "맞춤법 오류: '문안히' → '무난히'" },
+    { wrong: '되요', fix: '돼요', pattern: /되요/g, tip: "맞춤법 오류: '되요' → '됨.'(명사형 권장)" },
+    { wrong: '됬', fix: '됐', pattern: /됬/g, tip: "맞춤법 오류: '됬' → '됐'" },
+    { wrong: '안되서', fix: '안 돼서', pattern: /안되서/g, tip: "맞춤법·띄어쓰기: '안되서' → '안 돼서'" },
+    { wrong: '안됬', fix: '안 됐', pattern: /안됬/g, tip: "맞춤법·띄어쓰기: '안됬' → '안 됐'" },
+    { wrong: '갯수', fix: '개수', pattern: /갯수/g, tip: "맞춤법 오류: '갯수' → '개수'" },
+    { wrong: '할께', fix: '할게', pattern: /할께/g, tip: "맞춤법 오류: '할께' → '할게'" },
+    { wrong: '뵈요', fix: '봬요', pattern: /뵈요/g, tip: "맞춤법 오류: '뵈요' → '봬요'" },
+    { wrong: '웬지', fix: '왠지', pattern: /웬지/g, tip: "맞춤법 오류: '웬지' → '왠지'" },
+    { wrong: '어느세', fix: '어느새', pattern: /어느세/g, tip: "맞춤법 오류: '어느세' → '어느새'" },
+    { wrong: '참여합.', fix: '참여함.', pattern: /참여합\./g, tip: "오타: '참여합.' → '참여함.'" },
+    { wrong: '우수합.', fix: '우수함.', pattern: /우수합\./g, tip: "오타: '우수합.' → '우수함.'" },
+    { wrong: '드러넴', fix: '드러냄', pattern: /드러넴/g, tip: "오타: '드러넴' → '드러냄'" },
+    { wrong: '바탕르로', fix: '바탕으로', pattern: /바탕르로/g, tip: "오타: '바탕르로' → '바탕으로'" },
+    { wrong: '할수있', fix: '할 수 있', pattern: /할수있/g, tip: "띄어쓰기 오류: '할수있' → '할 수 있'" },
+    { wrong: '할수없', fix: '할 수 없', pattern: /할수없/g, tip: "띄어쓰기 오류: '할수없' → '할 수 없'" },
+    { wrong: '볼수있', fix: '볼 수 있', pattern: /볼수있/g, tip: "띄어쓰기 오류: '볼수있' → '볼 수 있'" },
+    { wrong: '알수있', fix: '알 수 있', pattern: /알수있/g, tip: "띄어쓰기 오류: '알수있' → '알 수 있'" },
+    { wrong: '될수있', fix: '될 수 있', pattern: /될수있/g, tip: "띄어쓰기 오류: '될수있' → '될 수 있'" },
+    { wrong: '수있음', fix: '수 있음', pattern: /수있음/g, tip: "띄어쓰기 오류: '수있음' → '수 있음'" },
+    { wrong: '수있다', fix: '수 있다', pattern: /수있다/g, tip: "띄어쓰기 오류: '수있다' → '수 있다'" },
+    { wrong: '수없음', fix: '수 없음', pattern: /수없음/g, tip: "띄어쓰기 오류: '수없음' → '수 없음'" },
+    { wrong: '것같', fix: '것 같', pattern: /것같/g, tip: "띄어쓰기 오류: '것같' → '것 같'" },
+    { wrong: '있을것', fix: '있을 것', pattern: /있을것/g, tip: "띄어쓰기 오류: '있을것' → '있을 것'" },
+    { wrong: '뿐만아니라', fix: '뿐만 아니라', pattern: /뿐만아니라/g, tip: "띄어쓰기 오류: '뿐만아니라' → '뿐만 아니라'" },
+    { wrong: '다름아닌', fix: '다름 아닌', pattern: /다름아닌/g, tip: "띄어쓰기 오류: '다름아닌' → '다름 아닌'" },
+    { wrong: '데있어', fix: '데 있어', pattern: /데있어/g, tip: "띄어쓰기 오류: '데있어' → '데 있어'" },
+    { wrong: '에대해', fix: '에 대해', pattern: /에대해/g, tip: "띄어쓰기 오류: '에대해' → '에 대해'" },
+    { wrong: '에대한', fix: '에 대한', pattern: /에대한/g, tip: "띄어쓰기 오류: '에대한' → '에 대한'" },
+    { wrong: '을통해', fix: '을 통해', pattern: /을통해/g, tip: "띄어쓰기 오류: '을통해' → '을 통해'" },
+    { wrong: '를통해', fix: '를 통해', pattern: /를통해/g, tip: "띄어쓰기 오류: '를통해' → '를 통해'" },
+    { wrong: '을바탕으로', fix: '을 바탕으로', pattern: /을바탕으로/g, tip: "띄어쓰기 오류: '을바탕으로' → '을 바탕으로'" },
+    { wrong: '를바탕으로', fix: '를 바탕으로', pattern: /를바탕으로/g, tip: "띄어쓰기 오류: '를바탕으로' → '를 바탕으로'" },
+  ];
+
+  function buildPersonNameRegex(name) {
+    const nm = String(name || '').trim();
+    if (nm.length < 2) return null;
+    const escNm = nm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const josa = '(?:은|는|이|가|을|를|과|와|의|에게|한테|랑|이랑|도|만|처럼|같이|보다)';
+    const title = '\\s*(?:학생|군|양|씨|님|친구)';
+    return nm.length === 2
+      ? new RegExp(`(?<![가-힣])${escNm}(?:${josa}(?![가-힣])|${title}|(?=[)'"”’\\]]))`, 'g')
+      : new RegExp(`(?<![가-힣])${escNm}(?:${title}|${josa}(?![가-힣])|(?![가-힣]))`, 'g');
+  }
+
+  function findByteOverflowStartIndex(text, maxBytes) {
+    const s = String(text || '').replace(/\r\n/g, '\n');
+    let bytes = 0;
+    for (let i = 0; i < s.length; i++) {
+      const c = s.charCodeAt(i);
+      const add = c === 10 ? 2 : (c <= 0x7f ? 1 : 3);
+      if (bytes + add > maxBytes) return i;
+      bytes += add;
+    }
+    return -1;
+  }
 
   function auditStudent(st) {
     const maxBytes = getMaxBytes();
     const raw = String((st && st.text) || '');
     const bytes = calcNeisBytes(raw);
     const issues = [];
+    const spans = [];
+
+    const pushRegexSpans = (re, severity) => {
+      const rx = new RegExp(re.source, re.flags.includes('g') ? re.flags : `${re.flags}g`);
+      let m;
+      while ((m = rx.exec(raw)) !== null) {
+        if (m[0].length > 0) {
+          spans.push({ start: m.index, end: m.index + m[0].length, severity });
+        }
+        if (m.index === rx.lastIndex) rx.lastIndex++;
+      }
+    };
 
     if (bytes > maxBytes) {
       issues.push({
@@ -297,47 +391,180 @@
         match: `${bytes} / ${maxBytes} B (+${bytes - maxBytes}B)`,
         tip: `나이스 허용치(${maxBytes}B)를 초과했습니다. [✂ AI 축약]으로 줄여 주세요.`,
       });
+      const overIdx = findByteOverflowStartIndex(raw, maxBytes);
+      if (overIdx >= 0 && overIdx < raw.length) {
+        spans.push({ start: overIdx, end: raw.length, severity: 'error' });
+      }
     }
 
     if (raw.trim()) {
+      // 1) 교육부 기재금지어
       for (const rule of PROHIBITED_RULES) {
         rule.pattern.lastIndex = 0;
         const hits = new Set();
         let m;
         while ((m = rule.pattern.exec(raw)) !== null) {
           hits.add(m[0]);
-          if (hits.size >= 4) break;
+          spans.push({ start: m.index, end: m.index + m[0].length, severity: rule.severity });
+          if (m.index === rule.pattern.lastIndex) rule.pattern.lastIndex++;
         }
         if (hits.size > 0) {
-          issues.push({ category: rule.category, severity: rule.severity, match: Array.from(hits).join(', '), tip: rule.tip });
+          issues.push({ category: rule.category, severity: rule.severity, match: Array.from(hits).slice(0, 4).join(', '), tip: rule.tip });
         }
       }
 
-      const name = String((st && st.name) || '').trim();
-      if (name.length >= 2) {
-        const escNm = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        const josa = '(?:은|는|이|가|을|를|과|와|의|에게|한테|랑|이랑|도|만|처럼|같이|보다)';
-        const title = '\\s*(?:학생|군|양|씨|님|친구)';
-        const nameRe = name.length === 2
-          ? new RegExp(`(?<![가-힣])${escNm}(?:${josa}(?![가-힣])|${title}|(?=[)'"”’\\]]))`)
-          : new RegExp(`(?<![가-힣])${escNm}(?:${title}|${josa}(?![가-힣])|(?![가-힣]))`);
-        if (nameRe.test(raw)) {
+      // 2) 본인 실명 기재 & 같은 반 타인 실명 혼입
+      const ownName = String((st && st.name) || '').trim();
+      if (ownName.length >= 2) {
+        const ownRe = buildPersonNameRegex(ownName);
+        if (ownRe && ownRe.test(raw)) {
+          ownRe.lastIndex = 0;
+          pushRegexSpans(ownRe, 'warn');
           issues.push({
             category: '학생 실명 기재',
             severity: 'warn',
-            match: name,
+            match: ownName,
             tip: '생기부 본문에는 학생 성명을 직접 적지 않고 주어를 생략하는 것이 원칙입니다.',
           });
         }
       }
+      const rosterRows = getRows();
+      const otherHits = new Set();
+      for (const other of rosterRows) {
+        const oNm = String((other && other.name) || '').trim();
+        if (!oNm || oNm.length < 2 || oNm === ownName || otherHits.has(oNm)) continue;
+        const oRe = buildPersonNameRegex(oNm);
+        if (oRe && oRe.test(raw)) {
+          otherHits.add(oNm);
+          oRe.lastIndex = 0;
+          pushRegexSpans(oRe, 'error');
+        }
+      }
+      if (otherHits.size > 0) {
+        issues.push({
+          category: '타인 실명 혼입',
+          severity: 'error',
+          match: Array.from(otherHits).slice(0, 4).join(', '),
+          tip: '다른 학생의 이름이 본문에 섞여 있습니다. 복붙 오류 여부를 반드시 확인하세요!',
+        });
+      }
 
+      // 3) 자모 낱자 오타
+      const jamoRe = /[ㄱ-ㅎㅏ-ㅣ]+/g;
+      const jamoMatches = raw.match(jamoRe);
+      if (jamoMatches && jamoMatches.length > 0) {
+        pushRegexSpans(jamoRe, 'error');
+        issues.push({
+          category: '자모 낱자 오타',
+          severity: 'error',
+          match: Array.from(new Set(jamoMatches)).slice(0, 4).join(', '),
+          tip: '완성되지 않은 한글 자음·모음(오타)이 포함되어 있습니다.',
+        });
+      }
+
+      // 4) 조사·어미 중복
+      const dupJosaRe = /(?:을를|를을|에서에서|으로으로|하고하고|하며하며)(?=\s|$|[.,])|(?:함함|임임|됨됨|보임보임)/g;
+      const dupJosa = raw.match(dupJosaRe);
+      if (dupJosa && dupJosa.length > 0) {
+        pushRegexSpans(dupJosaRe, 'error');
+        issues.push({
+          category: '조사·어미 중복',
+          severity: 'error',
+          match: Array.from(new Set(dupJosa)).slice(0, 4).join(', '),
+          tip: '조사 또는 어미가 중복 입력되었습니다. 문장을 확인해 주세요.',
+        });
+      }
+
+      // 5) 맞춤법 · 띄어쓰기 사전
+      const typoHits = [];
+      for (const rule of LIVE_TYPO_RULES) {
+        rule.pattern.lastIndex = 0;
+        if (rule.pattern.test(raw)) {
+          rule.pattern.lastIndex = 0;
+          pushRegexSpans(rule.pattern, 'warn');
+          typoHits.push(`${rule.wrong}→${rule.fix}`);
+        }
+      }
+      if (typoHits.length > 0) {
+        issues.push({
+          category: '맞춤법·띄어쓰기',
+          severity: 'warn',
+          match: typoHits.slice(0, 5).join(', '),
+          tip: '맞춤법 또는 띄어쓰기 오류가 감지되었습니다. 상단 [🔧 오타 정돈]으로 바로 교정할 수 있습니다.',
+        });
+      }
+
+      // 6) 이중 공백 · 중복 문장부호
+      const dblSpaceRe = / {2,}/g;
+      if (dblSpaceRe.test(raw)) {
+        dblSpaceRe.lastIndex = 0;
+        pushRegexSpans(dblSpaceRe, 'warn');
+        issues.push({
+          category: '이중 공백',
+          severity: 'warn',
+          match: '연속 공백(  )',
+          tip: '불필요한 연속 공백이 있습니다. [🔧 오타 정돈]으로 한 번에 정리하세요.',
+        });
+      }
+      const dupPunctRe = /\.{2,}|,{2,}/g;
+      const dupPunct = raw.match(dupPunctRe);
+      if (dupPunct && dupPunct.length > 0) {
+        pushRegexSpans(dupPunctRe, 'warn');
+        issues.push({
+          category: '문장부호 중복',
+          severity: 'warn',
+          match: Array.from(new Set(dupPunct)).slice(0, 3).join(' '),
+          tip: '마침표(..)나 쉼표(,,)가 중복 입력되었습니다.',
+        });
+      }
+
+      // 7) 비권장 특수기호 / 이모티콘
+      const badSymRe = /[!?★☆♥♡※▲△■□]+|\^\^|:\)/g;
+      const badSym = raw.match(badSymRe);
+      if (badSym && badSym.length > 0) {
+        pushRegexSpans(badSymRe, 'warn');
+        issues.push({
+          category: '비권장 기호',
+          severity: 'warn',
+          match: Array.from(new Set(badSym)).slice(0, 4).join(' '),
+          tip: '생기부에는 느낌표·물음표·특수기호·이모티콘을 사용하지 않는 것이 원칙입니다.',
+        });
+      }
+
+      // 8) 종결어미 / 추측성 표현 / 끝 마침표 누락
       if (activeMode !== 'attendance' && raw.trim().length >= 15) {
-        if (/(?:합니다|했습니다|했어요|이에요|예요|입니다|였습니다|이다)\.?$/.test(raw.trim())) {
+        const endRe = /(?:합니다|했습니다|했어요|이에요|예요|입니다|였습니다|이다)\.?$/g;
+        const trimmed = raw.trimEnd();
+        const endMatch = trimmed.match(/(?:합니다|했습니다|했어요|이에요|예요|입니다|였습니다|이다)\.?$/);
+        if (endMatch) {
+          const stIdx = trimmed.length - endMatch[0].length;
+          spans.push({ start: stIdx, end: trimmed.length, severity: 'warn' });
           issues.push({
             category: '종결어미 권고',
             severity: 'warn',
-            match: raw.trim().slice(-6),
+            match: endMatch[0],
             tip: '명사형 종결어미(~함., ~임., ~보임., ~드러남.)로 끝맺는 것을 권장합니다.',
+          });
+        }
+        const vagueRe = /(?:인\s*것\s*같음|인\s*듯함|했음\.|한다\.|했다\.|같다\.)/g;
+        const vague = raw.match(vagueRe);
+        if (vague && vague.length > 0) {
+          pushRegexSpans(vagueRe, 'warn');
+          issues.push({
+            category: '문체·어미 권장',
+            severity: 'warn',
+            match: Array.from(new Set(vague)).slice(0, 3).join(', '),
+            tip: '추측성(~인 듯함)이나 평서형(~했다./~한다.) 대신 객관적 관찰 명사형(~함., ~보임.)을 권장합니다.',
+          });
+        }
+        if (!/[.]$/.test(trimmed)) {
+          const tailStart = Math.max(0, trimmed.length - 3);
+          spans.push({ start: tailStart, end: trimmed.length, severity: 'warn' });
+          issues.push({
+            category: '마침표 누락',
+            severity: 'warn',
+            match: trimmed.slice(-6),
+            tip: '문장 끝이 마침표(.)로 끝나지 않았습니다.',
           });
         }
       }
@@ -349,7 +576,47 @@
       errorCount: issues.filter((i) => i.severity === 'error').length,
       warnCount: issues.filter((i) => i.severity === 'warn').length,
       issues,
+      spans,
     };
+  }
+
+  function renderEdTextBackdrop(raw, spans = []) {
+    const backdrop = $('edTextBackdrop');
+    if (!backdrop) return;
+    const text = String(raw || '');
+    if (!text) {
+      backdrop.innerHTML = '';
+      return;
+    }
+    if (!Array.isArray(spans) || spans.length === 0) {
+      backdrop.innerHTML = escHtml(text) + (text.endsWith('\n') ? '\n' : '');
+      return;
+    }
+    const sev = new Uint8Array(text.length);
+    for (const sp of spans) {
+      const s = Math.max(0, Math.min(text.length, sp.start || 0));
+      const e = Math.max(s, Math.min(text.length, sp.end || 0));
+      const lvl = sp.severity === 'error' ? 2 : 1;
+      for (let i = s; i < e; i++) {
+        if (lvl > sev[i]) sev[i] = lvl;
+      }
+    }
+    let html = '';
+    let idx = 0;
+    while (idx < text.length) {
+      const cur = sev[idx];
+      let end = idx + 1;
+      while (end < text.length && sev[end] === cur) end++;
+      const chunk = escHtml(text.slice(idx, end));
+      if (cur === 2) html += `<mark class="ed-u-err">${chunk}</mark>`;
+      else if (cur === 1) html += `<mark class="ed-u-warn">${chunk}</mark>`;
+      else html += chunk;
+      idx = end;
+    }
+    if (text.endsWith('\n')) html += '\n';
+    backdrop.innerHTML = html;
+    const ed = $('edText');
+    if (ed) backdrop.scrollTop = ed.scrollTop;
   }
 
   function buildOfflineDraft(st) {
@@ -872,14 +1139,8 @@
     renderNeisGroupBar();
     $('subjectNameInput').classList.toggle('hidden', activeMode !== 'setuk');
     $('subjectNameInput').value = persisted.subjectName || '';
-    const isNuga = activeMode === 'creativeNuga' || activeMode === 'behaviorNuga';
-    const isSynthTarget = activeMode === 'creative' || activeMode === 'behavior';
-    $('edDate').classList.toggle('hidden', !isNuga);
-    $('nugaDateBar').classList.toggle('hidden', !isNuga);
-    $('nugaLinkBar').classList.toggle('hidden', !isSynthTarget);
+    $('edDate').classList.add('hidden');
     $('fillStrategySelect').value = persisted.fillStrategy || 'overwrite';
-    if ($('chkUseNugaForAi')) $('chkUseNugaForAi').checked = persisted.useNugaForAi !== false;
-    renderNugaStatusBars();
 
     // 자주 쓰는 공통 문구 칩
     const cpWrap = $('commonPhraseChips');
@@ -1012,7 +1273,6 @@
       $('edDate').value = '';
       $('edKeywords').value = '';
       $('edText').value = '';
-      renderLinkedNugaBox(null);
       updateByteAndAudit({ name: '', text: '' });
       return;
     }
@@ -1025,13 +1285,14 @@
 
     autoFitTextarea($('edKeywords'), 66);
     autoFitTextarea($('edText'), 150);
-    renderLinkedNugaBox(st);
     updateByteAndAudit(st);
   }
 
   function updateByteAndAudit(st) {
     const a = auditStudent(st);
-    const charLen = String((st && st.text) || '').length;
+    const rawText = String((st && st.text) || '');
+    renderEdTextBackdrop(rawText, a.spans);
+    const charLen = rawText.length;
     const pct = Math.min(100, Math.round((a.bytes / Math.max(1, a.maxBytes)) * 100));
 
     $('byteCountLabel').innerHTML = `<strong>${a.bytes.toLocaleString('ko-KR')}</strong> / ${a.maxBytes.toLocaleString('ko-KR')} Byte <small>(공백 포함 ${charLen}자 · 한글 3B / 영문·공백 1B / 줄바꿈 2B)</small>`;
@@ -1089,278 +1350,14 @@
     }
   }
 
-  function getSelectedActivityDate() {
-    if (selectedActivityDateIdx < 0 || selectedActivityDateIdx >= nugaActivityDates.length) return null;
-    return nugaActivityDates[selectedActivityDateIdx] || null;
-  }
-
-  function renderActivityDateSelect() {
-    const sel = $('nugaActivityDateSelect');
-    if (!sel) return;
-    sel.innerHTML = '';
-    if (!Array.isArray(nugaActivityDates) || nugaActivityDates.length === 0) {
-      sel.innerHTML = '<option value="">활동일자를 먼저 불러와 주세요 (예: 2026.03.04.(수) · [7교시] 학급회)</option>';
-      return;
-    }
-    nugaActivityDates.forEach((d, idx) => {
-      const opt = document.createElement('option');
-      opt.value = String(idx);
-      opt.textContent = d.schedule ? `${d.dateLabel} · ${d.schedule}` : d.dateLabel;
-      sel.appendChild(opt);
-    });
-    if (selectedActivityDateIdx >= 0 && selectedActivityDateIdx < nugaActivityDates.length) {
-      sel.value = String(selectedActivityDateIdx);
-    }
-  }
-
-  async function loadActivityDatesFromNeis({ silent = false, autoNavigate = true } = {}) {
-    const res = await api.readActivityDates({
-      mode: activeMode,
-      subArea: persisted.creativeSubArea || 'auto',
-      autoNavigate,
-    });
-    if (res && res.ok && Array.isArray(res.dates) && res.dates.length > 0) {
-      nugaActivityDates = res.dates;
-      const selIdx = nugaActivityDates.findIndex((d) => d.selected);
-      selectedActivityDateIdx = selIdx >= 0 ? selIdx : 0;
-      renderActivityDateSelect();
-      if (!silent) {
-        const cur = getSelectedActivityDate();
-        showToast(`나이스 활동일자 ${nugaActivityDates.length}건을 불러왔습니다!${cur ? ` (현재: ${cur.dateLabel})` : ''}`, 'success');
-      }
-      return true;
-    }
-    if (!silent) {
-      showToast((res && res.error) || '나이스 화면에서 [활동일자] 표를 찾지 못했습니다.', 'warn');
-    }
-    return false;
-  }
-
-  // ==================== 누가기록 아카이브 & 창체/행특 종합의견 자동 연결 ====================
-  function getNugaBucketKey(modeId = activeMode) {
-    if (modeId === 'creative' || modeId === 'creativeNuga') {
-      const sub = persisted.creativeSubArea || 'auto';
-      const base = `creative:${sub}`;
-      const sel = getActiveGroupSelection('creative', sub);
-      return (sel && sel.label) ? `${base}::${sel.label}` : base;
-    }
-    if (modeId === 'behavior' || modeId === 'behaviorNuga') {
-      return 'behavior';
-    }
-    return '';
-  }
-
-  function getNugaBucketLabel(modeId = activeMode) {
-    if (modeId === 'creative' || modeId === 'creativeNuga') {
-      const sub = persisted.creativeSubArea || 'auto';
-      return sub === 'club' ? '동아리 누가기록' : sub === 'career' ? '진로 누가기록' : '자율·자치 누가기록';
-    }
-    return '행동특성 누가기록';
-  }
-
-  function mergeIntoNugaArchive(bucketKey, records = []) {
-    if (!bucketKey || !Array.isArray(records) || records.length === 0) return 0;
-    if (!persisted.nugaArchive) {
-      persisted.nugaArchive = { 'creative:auto': [], 'creative:club': [], 'creative:career': [], behavior: [] };
-    }
-    const existing = Array.isArray(persisted.nugaArchive[bucketKey]) ? persisted.nugaArchive[bucketKey] : [];
-    const map = new Map();
-    const normKey = (r) => {
-      const nm = String((r && r.name) || '').trim();
-      const dt = String((r && r.date) || '').replace(/[^0-9]/g, '').slice(0, 8) || String((r && r.date) || '').trim();
-      const sc = String((r && r.schedule) || '').trim();
-      const tx = String((r && r.text) || '').trim();
-      return `${nm}|${dt}|${sc || tx.slice(0, 24)}`;
-    };
-    const push = (r) => {
-      if (!r) return;
-      const name = String(r.name || '').trim();
-      const text = String(r.text || '').trim();
-      if (!name || !text) return;
-      const rec = {
-        no: String(r.no || '').trim(),
-        name,
-        date: String(r.date || '').trim(),
-        schedule: String(r.schedule || '').trim(),
-        text,
-      };
-      map.set(normKey(rec), rec);
-    };
-    existing.forEach(push);
-    const beforeSize = map.size;
-    records.forEach(push);
-    persisted.nugaArchive[bucketKey] = Array.from(map.values()).sort((a, b) => {
-      const da = a.date.replace(/[^0-9]/g, '') || '99999999';
-      const db = b.date.replace(/[^0-9]/g, '') || '99999999';
-      if (da !== db) return da.localeCompare(db);
-      return (parseInt(a.no, 10) || 0) - (parseInt(b.no, 10) || 0);
-    });
-    renderNugaStatusBars();
-    return persisted.nugaArchive[bucketKey].length - beforeSize;
-  }
-
-  function getAllNugaLogsForMode(modeId = activeMode) {
-    const bucketKey = getNugaBucketKey(modeId);
-    if (!bucketKey) return [];
-    const archived = (persisted.nugaArchive && Array.isArray(persisted.nugaArchive[bucketKey]))
-      ? persisted.nugaArchive[bucketKey]
-      : [];
-    const liveDatasetKey = (modeId === 'creative' || modeId === 'creativeNuga')
-      ? `creativeNuga_${persisted.creativeSubArea || 'auto'}`
-      : 'behaviorNuga';
-    const liveRows = (persisted.datasets && Array.isArray(persisted.datasets[liveDatasetKey]))
-      ? persisted.datasets[liveDatasetKey]
-      : [];
-
-    const map = new Map();
-    const isJunkNugaText = (t) => {
-      const s = String(t || '').trim();
-      return /^\d{4}년\s*\d{1,2}월\s*\d{1,2}일$/.test(s)
-        || /<\/?font\b|<br\s*\/?>|^결시\s*:|^(?:질병|인정|미인정|기타)(?:결석|지각|조퇴|결과)$/.test(s);
-    };
-    const push = (r) => {
-      if (!r) return;
-      const name = String(r.name || '').trim();
-      const text = String(r.text || '').trim();
-      if (!name || !text || isJunkNugaText(text)) return;
-      const date = String(r.date || '').trim();
-      let schedule = String(r.schedule || '').trim();
-      if (schedule && date && schedule === date) schedule = '';
-      const k = `${name}|${date.replace(/[^0-9]/g, '').slice(0, 8) || date}|${schedule || text.slice(0, 24)}`;
-      map.set(k, { no: String(r.no || '').trim(), name, date, schedule, text });
-    };
-    archived.forEach(push);
-    liveRows.forEach(push);
-
-    return Array.from(map.values()).sort((a, b) => {
-      const da = a.date.replace(/[^0-9]/g, '') || '99999999';
-      const db = b.date.replace(/[^0-9]/g, '') || '99999999';
-      if (da !== db) return da.localeCompare(db);
-      return (parseInt(a.no, 10) || 0) - (parseInt(b.no, 10) || 0);
-    });
-  }
-
-  function getLinkedNugaLogsForStudent(studentName, modeId = activeMode) {
-    const cleanNm = String(studentName || '').trim();
-    if (!cleanNm) return [];
-    return getAllNugaLogsForMode(modeId).filter((r) => r.name === cleanNm);
-  }
-
-  function renderNugaStatusBars() {
-    if (activeMode === 'creativeNuga' || activeMode === 'behaviorNuga') {
-      const allLogs = getAllNugaLogsForMode(activeMode);
-      const badge = $('nugaArchiveCountBadge');
-      if (badge) badge.textContent = `누적 ${allLogs.length}건`;
-    }
-    if (activeMode === 'creative' || activeMode === 'behavior') {
-      const allLogs = getAllNugaLogsForMode(activeMode);
-      const stuCount = new Set(allLogs.map((l) => l.name)).size;
-      const lbl = getNugaBucketLabel(activeMode);
-      const el = $('nugaLinkSummary');
-      if (el) {
-        el.textContent = allLogs.length > 0
-          ? `🔗 연결된 ${lbl}: ${stuCount}명 · 총 ${allLogs.length}건`
-          : `🔗 연결된 ${lbl} 없음 (우측 [📥 나이스 누가기록 불러오기]를 눌러 연결하세요)`;
-      }
-    }
-  }
-
-  function renderLinkedNugaBox(st) {
-    const box = $('linkedNugaBox');
-    if (!box) return;
-    const isSynthTarget = activeMode === 'creative' || activeMode === 'behavior';
-    if (!isSynthTarget || !st || !(st.name || '').trim()) {
-      box.classList.add('hidden');
-      return;
-    }
-    const logs = getLinkedNugaLogsForStudent(st.name, activeMode);
-    box.classList.remove('hidden');
-    $('linkedNugaCount').textContent = String(logs.length);
-    const listEl = $('linkedNugaList');
-    if (logs.length === 0) {
-      listEl.innerHTML = `<div class="ln-empty">'${escHtml(st.name)}' 학생의 연결된 ${escHtml(getNugaBucketLabel(activeMode))}이 아직 없습니다. 상단 <strong>[📥 나이스 누가기록 불러오기]</strong>를 눌러 수집해 주세요.</div>`;
-    } else {
-      const limit = linkedNugaExpanded ? logs.length : 5;
-      const shown = logs.slice(0, limit);
-      const itemsHtml = shown.map((l) => {
-        const meta = [l.date, (l.schedule && l.schedule !== l.date) ? l.schedule : ''].filter(Boolean).join(' · ');
-        return `<div class="ln-item">${meta ? `<span class="ln-meta">[${escHtml(meta)}]</span>` : ''}${escHtml(l.text)}</div>`;
-      }).join('');
-      const moreBtnHtml = logs.length > 5
-        ? `<button type="button" class="ln-more-btn">${linkedNugaExpanded ? '▲ 간단히 접기' : `▼ 전체 ${logs.length}건 펼쳐보기 (스크롤 없이 전체 보기)`}</button>`
-        : '';
-      listEl.innerHTML = itemsHtml + moreBtnHtml;
-      const toggleBtn = listEl.querySelector('.ln-more-btn');
-      if (toggleBtn) {
-        toggleBtn.addEventListener('click', () => {
-          linkedNugaExpanded = !linkedNugaExpanded;
-          renderLinkedNugaBox(st);
-        });
-      }
-    }
-  }
-
-  async function syncSelectedActivityDateAndRoster() {
-    const act = getSelectedActivityDate();
-    if (!act) {
-      showToast('먼저 [📅 활동일자 불러오기]로 활동일자를 가져와 주세요.', 'warn');
-      return;
-    }
-    const selRes = await api.selectActivityDate(act);
-    if (!selRes || !selRes.ok) {
-      showToast((selRes && selRes.reason) || '나이스 활동일자 행을 선택하지 못했습니다.', 'warn');
-      return;
-    }
-    const rosterRes = await api.readRoster({ mode: activeMode, subArea: persisted.creativeSubArea || 'auto', autoNavigate: false });
-    if (rosterRes && rosterRes.ok && Array.isArray(rosterRes.students) && rosterRes.students.length > 0) {
-      const prevByName = new Map(getRows().map((s) => [String(s.name || '').trim(), s]));
-      const synced = rosterRes.students.map((inc) => {
-        const prev = prevByName.get(String(inc.name || '').trim());
-        return {
-          no: String(inc.no || ''),
-          name: String(inc.name || ''),
-          keywords: (prev && prev.keywords) ? prev.keywords : '',
-          text: inc.text ? String(inc.text) : '',
-          date: act.dateLabel || inc.date || '',
-        };
-      });
-      // 일자별 누가기록 자동 아카이브 누적
-      const bucket = getNugaBucketKey(activeMode);
-      mergeIntoNugaArchive(bucket, synced.filter((s) => s.text).map((s) => ({ ...s, schedule: act.schedule || '' })));
-      mergeOrReplaceStudents(synced, 'replace');
-      const withText = synced.filter((s) => s.text && s.text.trim()).length;
-      showToast(
-        `${act.dateLabel}${act.schedule ? ` (${act.schedule})` : ''} 연동 완료 · 학생 ${synced.length}명 (기존 누가기록 ${withText}명)`,
-        'success',
-      );
-    } else {
-      // 학생 목록이 이미 있으면 날짜만 일괄 반영
-      const rows = getRows();
-      rows.forEach((r) => { r.date = act.dateLabel || r.date; });
-      setRows(rows);
-      renderRosterTable();
-      renderDetailPanel();
-      showToast(`나이스 활동일자를 ${act.dateLabel}(으)로 전환했습니다!`, 'success');
-    }
-  }
-
-  // ==================== 핵심 액션: AI 생성 / 누가기록 종합 / 나이스 입력 ====================
+  // ==================== 핵심 액션: AI 생성 / 나이스 입력 ====================
   async function runAiForStudent(idx, action) {
     const rows = getRows();
     const st = rows[idx];
     if (!st) return false;
 
-    const isSynthTarget = activeMode === 'creative' || activeMode === 'behavior';
-    const useNuga = isSynthTarget && (action === 'synthesize' || persisted.useNugaForAi !== false);
-    const linkedLogs = useNuga ? getLinkedNugaLogsForStudent(st.name, activeMode) : [];
-
-    if ((action === 'generate' || action === 'synthesize') && !(st.keywords || '').trim() && !(st.text || '').trim() && linkedLogs.length === 0) {
-      showToast(
-        action === 'synthesize'
-          ? `'${st.name || '학생'}'의 연결된 누가기록이나 관찰 키워드가 없습니다.`
-          : '관찰 키워드나 활동 메모를 먼저 입력해 주세요.',
-        'warn',
-      );
+    if (action === 'generate' && !(st.keywords || '').trim() && !(st.text || '').trim()) {
+      showToast('관찰 키워드나 활동 메모를 먼저 입력해 주세요.', 'warn');
       return false;
     }
     if ((action === 'trim' || action === 'polish') && !(st.text || '').trim()) {
@@ -1369,50 +1366,31 @@
     }
 
     if (!(persisted.geminiApiKey || '').trim()) {
-      if (action === 'generate' || action === 'synthesize') {
-        if (linkedLogs.length > 0 && !(st.keywords || '').trim()) {
-          st.text = linkedLogs.slice(0, 6).map((l) => {
-            const t = String(l.text || '').trim().replace(/\.$/, '');
-            const sched = String(l.schedule || '').replace(/^\[[^\]]+\]\s*/, '').trim();
-            if (activeMode === 'creative' && sched && l.date && !t.includes(l.date.slice(0, 7))) {
-              return `${sched}(${l.date})에서 ${t}.`;
-            }
-            return `${t}.`;
-          }).join(' ');
-        } else {
-          st.text = buildOfflineDraft(st);
-        }
+      if (action === 'generate') {
+        st.text = buildOfflineDraft(st);
         scheduleSave();
         renderRosterTable();
         renderDetailPanel();
-        showToast('오프라인 초안을 생성했습니다! (자연스러운 AI 종합은 좌측 하단 ✨ AI 키 연결)', 'success');
+        showToast('오프라인 초안을 생성했습니다! (자연스러운 AI 작성은 좌측 하단 ✨ AI 키 연결)', 'success');
         return true;
       }
       showToast('AI 축약/순화는 좌측 하단 [✨ AI]에서 무료 Gemini API 키를 연결해 주세요.', 'warn');
       return false;
     }
 
-    const actDate = (activeMode === 'creativeNuga' || activeMode === 'behaviorNuga') ? getSelectedActivityDate() : null;
-    const extraCtx = actDate
-      ? `활동일자: ${actDate.dateLabel}${actDate.schedule ? `, 시간표내역: ${actDate.schedule}` : ''}`
-      : '';
-
     const res = await api.generateAi({
-      action: (action === 'generate' && linkedLogs.length > 0 && isSynthTarget) ? 'synthesize' : action,
+      action,
       mode: activeMode,
       subArea: persisted.creativeSubArea || 'auto',
       subject: persisted.subjectName || '',
       maxBytes: getMaxBytes(),
       student: st,
-      extraInstruction: extraCtx,
-      nugaLogs: linkedLogs,
+      extraInstruction: '',
+      nugaLogs: [],
     });
 
     if (res && res.ok && res.text) {
       st.text = res.text;
-      if (activeMode === 'creativeNuga' || activeMode === 'behaviorNuga') {
-        mergeIntoNugaArchive(getNugaBucketKey(activeMode), [{ ...st, schedule: actDate ? actDate.schedule : '' }]);
-      }
       scheduleSave();
       renderRosterTable();
       renderDetailPanel();
@@ -1435,14 +1413,13 @@
       showToast(`바이트 초과(${a.bytes}/${a.maxBytes}B) 상태입니다. 축약 후 입력해 주세요.`, 'warn');
       return;
     }
-    const actDate = (activeMode === 'creativeNuga' || activeMode === 'behaviorNuga') ? getSelectedActivityDate() : null;
     await api.fillOne({
       mode: activeMode,
       subArea: persisted.creativeSubArea || 'auto',
       subject: persisted.subjectName || '',
       groupSelection: getActiveGroupSelection(),
       student: st,
-      activityDate: actDate,
+      activityDate: null,
       fillStrategy: persisted.fillStrategy || 'overwrite',
       delayMs: persisted.delayMs || 320,
     });
@@ -1485,9 +1462,6 @@
       persisted.creativeSubArea = nextSub;
       selectedIdx = 0;
       checkedSet.clear();
-      nugaActivityDates = [];
-      selectedActivityDateIdx = -1;
-      renderActivityDateSelect();
       renderModeHeader();
       renderRosterTable();
       renderDetailPanel();
@@ -1536,20 +1510,59 @@
     syncDetail('edKeywords', 'keywords');
     syncDetail('edText', 'text');
 
-    $('btnPrevStudent').addEventListener('click', () => {
-      if (selectedIdx > 0) {
-        selectedIdx--;
-        renderRosterTable();
-        renderDetailPanel();
-      }
+    $('edText').addEventListener('scroll', () => {
+      const bd = $('edTextBackdrop');
+      if (bd) bd.scrollTop = $('edText').scrollTop;
     });
-    $('btnNextStudent').addEventListener('click', () => {
-      const rows = getRows();
-      if (selectedIdx < rows.length - 1) {
-        selectedIdx++;
-        renderRosterTable();
-        renderDetailPanel();
+
+    const navigateStudent = (delta) => {
+      if (activeMode === 'audit') {
+        const filtered = getFilteredAuditItems();
+        if (filtered.length === 0) return;
+        const curIdx = filtered.findIndex((it) => it.key === selectedAuditKey);
+        const nextIdx = Math.max(0, Math.min(filtered.length - 1, (curIdx < 0 ? 0 : curIdx) + delta));
+        if (nextIdx === curIdx && curIdx >= 0) return;
+        selectedAuditKey = filtered[nextIdx].key;
+        $('adAiFindings').classList.add('hidden');
+        renderAuditList();
+        renderAuditDetail();
+        const selRow = $('auditResultTbody') && $('auditResultTbody').querySelector('tr.selected');
+        if (selRow && typeof selRow.scrollIntoView === 'function') selRow.scrollIntoView({ block: 'nearest' });
+        return;
       }
+      const rows = getRows();
+      if (rows.length === 0) return;
+      const nextIdx = Math.max(0, Math.min(rows.length - 1, selectedIdx + delta));
+      if (nextIdx === selectedIdx) return;
+      selectedIdx = nextIdx;
+      renderRosterTable();
+      renderDetailPanel();
+      const activeRow = $('rosterTbody') && $('rosterTbody').querySelector('tr.active');
+      if (activeRow && typeof activeRow.scrollIntoView === 'function') activeRow.scrollIntoView({ block: 'nearest' });
+    };
+
+    $('btnPrevStudent').addEventListener('click', () => navigateStudent(-1));
+    $('btnNextStudent').addEventListener('click', () => navigateStudent(1));
+
+    // 키보드 좌우 방향키(←/→)로 이전/다음 학생 빠른 전환 (입력창 편집 중에는 Alt+← / Alt+→)
+    document.addEventListener('keydown', (e) => {
+      const modalOpen = ['pasteModal', 'aiModal', 'promptStudioModal'].some((id) => $(id) && !$(id).classList.contains('hidden'));
+      if (e.key === 'Escape' && modalOpen) {
+        ['pasteModal', 'aiModal', 'promptStudioModal'].forEach((id) => {
+          if ($(id)) $(id).classList.add('hidden');
+        });
+        return;
+      }
+      if (modalOpen) return;
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+      if (e.ctrlKey || e.metaKey || e.shiftKey) return;
+
+      const el = document.activeElement;
+      const isEditing = Boolean(el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable));
+      if (isEditing && !e.altKey) return;
+
+      e.preventDefault();
+      navigateStudent(e.key === 'ArrowLeft' ? -1 : 1);
     });
 
     // 학생 추가 / 예시 / 비우기
@@ -1806,18 +1819,12 @@
       btn.disabled = true;
       try {
         const subArea = persisted.creativeSubArea || 'auto';
-        const isNuga = activeMode === 'creativeNuga' || activeMode === 'behaviorNuga';
-        // 누가기록 모드에서는 해당 화면으로 자동 이동 후 왼쪽 활동일자 표도 함께 자동 수집!
-        if (isNuga && nugaActivityDates.length === 0) {
-          await loadActivityDatesFromNeis({ silent: true, autoNavigate: true });
-        }
-        const actDate = isNuga ? getSelectedActivityDate() : null;
         const res = await api.readRoster({
           mode: activeMode,
           subArea,
           subject: persisted.subjectName || '',
           groupSelection: getActiveGroupSelection(),
-          autoNavigate: !(isNuga && nugaActivityDates.length > 0),
+          autoNavigate: true,
         });
         // 나이스 상단에 다중 부서(동아리)/담당 반이 있으면 드롭다운 바 자동 생성 및 현재 부서 키로 저장!
         const syncedGroup = (res && Array.isArray(res.filterGroups) && res.filterGroups.length > 0)
@@ -1835,18 +1842,12 @@
               status: inc.status ? String(inc.status) : ((prev && prev.status) ? prev.status : ''),
               keywords: (prev && prev.keywords) ? prev.keywords : '',
               text: inc.text ? String(inc.text) : (prevIsJunkNo ? '' : prevText),
-              date: inc.date ? String(inc.date) : (actDate ? actDate.dateLabel : ((prev && prev.date) ? prev.date : '')),
+              date: inc.date ? String(inc.date) : ((prev && prev.date) ? prev.date : ''),
             };
           });
           mergeOrReplaceStudents(synced, 'replace');
           renderCreativeSubTabs();
           renderNeisGroupBar();
-          if (activeMode === 'creativeNuga' || activeMode === 'behaviorNuga') {
-            mergeIntoNugaArchive(
-              getNugaBucketKey(activeMode),
-              synced.filter((s) => s.text && s.text.trim()).map((s) => ({ ...s, schedule: actDate ? actDate.schedule : '' })),
-            );
-          }
           const withText = synced.filter((s) => s.text && s.text.trim()).length;
           if (res.notice) {
             showToast(res.notice, 'warn');
@@ -1854,10 +1855,7 @@
             const grpSuffix = syncedGroup
               ? ` · [${syncedGroup.selectedLabel}] (${syncedGroup.items.length}개 ${syncedGroup.comboLabel} 감지)`
               : '';
-            const dateSuffix = nugaActivityDates.length > 0 && (activeMode === 'creativeNuga' || activeMode === 'behaviorNuga')
-              ? ` · 활동일자 ${nugaActivityDates.length}건`
-              : '';
-            showToast(`나이스 화면에서 학생 ${synced.length}명 명렬(입력 본문 ${withText}명)${grpSuffix}${dateSuffix}을 가져왔습니다!`, 'success');
+            showToast(`나이스 화면에서 학생 ${synced.length}명 명렬(입력 본문 ${withText}명)${grpSuffix}을 가져왔습니다!`, 'success');
           }
         } else {
           renderNeisGroupBar();
@@ -1866,345 +1864,6 @@
       } finally {
         btn.disabled = false;
       }
-    });
-
-    // 누가기록 활동일자 불러오기 / 선택 / 동기화
-    $('btnReadActivityDates').addEventListener('click', async () => {
-      const btn = $('btnReadActivityDates');
-      btn.disabled = true;
-      try {
-        await loadActivityDatesFromNeis({ silent: false });
-      } finally {
-        btn.disabled = false;
-      }
-    });
-
-    $('nugaActivityDateSelect').addEventListener('change', async (e) => {
-      const idx = parseInt(e.target.value, 10);
-      selectedActivityDateIdx = Number.isNaN(idx) ? -1 : idx;
-      if (selectedActivityDateIdx >= 0) {
-        await syncSelectedActivityDateAndRoster();
-      }
-    });
-
-    $('btnSyncActivityDate').addEventListener('click', async () => {
-      const btn = $('btnSyncActivityDate');
-      btn.disabled = true;
-      try {
-        await syncSelectedActivityDateAndRoster();
-      } finally {
-        btn.disabled = false;
-      }
-    });
-
-    // 누가기록: 나이스의 모든 활동일자 순회 자동 수집 → nugaArchive 누적 (나이스 화면 자동 이동 후 복귀!)
-    $('btnCollectAllNugaDates').addEventListener('click', async () => {
-      if (batchRunning) return;
-      const btn = $('btnCollectAllNugaDates');
-      btn.disabled = true;
-      batchRunning = true;
-      aiBatchCancelled = false;
-      $('btnStopNeisBatch').classList.remove('hidden');
-      try {
-        const subArea = persisted.creativeSubArea || 'auto';
-        setProgress(true, '🧭 나이스 누가기록 화면으로 이동 및 조회 중…', 5);
-        const prep = await api.prepareScreen({
-          mode: activeMode,
-          subArea,
-          subject: persisted.subjectName || '',
-          groupSelection: getActiveGroupSelection(),
-          wantNuga: true,
-          autoSearch: true,
-          keepOnNeis: true,
-        });
-        if (!prep || !prep.ok) {
-          showToast((prep && prep.error) || '나이스 누가기록 화면을 열지 못했습니다.', 'warn');
-          return;
-        }
-        if (nugaActivityDates.length === 0) {
-          const loaded = await loadActivityDatesFromNeis({ silent: true, autoNavigate: false });
-          if (!loaded || nugaActivityDates.length === 0) {
-            showToast('나이스 [누가기록] 화면에서 활동일자 표를 찾지 못했습니다.', 'warn');
-            return;
-          }
-        }
-        const bucket = getNugaBucketKey(activeMode);
-        let collectedLogs = 0;
-        let visitedDates = 0;
-        let permErrStreak = 0;
-        for (let i = 0; i < nugaActivityDates.length; i++) {
-          if (aiBatchCancelled) break;
-          const act = nugaActivityDates[i];
-          setProgress(
-            true,
-            `📥 활동일자 누가기록 수집 중 (${i + 1}/${nugaActivityDates.length}): ${act.dateLabel}${act.schedule ? ` · ${act.schedule}` : ''}`,
-            ((i + 1) / nugaActivityDates.length) * 100,
-          );
-          const selRes = await api.selectActivityDate(act);
-          if (selRes && selRes.permissionError) {
-            permErrStreak++;
-            if (permErrStreak >= 2) {
-              showToast('나이스 [자료권한이 존재하지 않습니다 (CM000)] 안내가 연속 발생해 수집을 중단했습니다. 담당 학급·영역 권한을 확인해 주세요.', 'warn');
-              break;
-            }
-            continue;
-          }
-          permErrStreak = 0;
-          if (!selRes || !selRes.ok) continue;
-          visitedDates++;
-          const rRes = await api.readRoster({ mode: activeMode, subArea, autoNavigate: false, fastCprOnly: true });
-          if (rRes && rRes.ok && Array.isArray(rRes.students)) {
-            const valid = rRes.students
-              .filter((s) => s && (s.name || '').trim() && (s.text || '').trim())
-              .map((s) => ({
-                no: String(s.no || ''),
-                name: String(s.name || ''),
-                date: act.dateLabel || String(s.date || ''),
-                schedule: act.schedule || '',
-                text: String(s.text || ''),
-              }));
-            if (valid.length > 0) {
-              mergeIntoNugaArchive(bucket, valid);
-              collectedLogs += valid.length;
-            }
-          }
-        }
-        await api.saveState({ nugaArchive: persisted.nugaArchive });
-        renderNugaStatusBars();
-        const totalAll = getAllNugaLogsForMode(activeMode).length;
-        const targetLabel = activeMode === 'creativeNuga' ? '[🎯 창체]' : '[💡 행특]';
-        showToast(
-          aiBatchCancelled
-            ? `수집 중지됨 (${visitedDates}일 확인 · 누적 ${totalAll}건)`
-            : `활동일자 ${visitedDates}일 수집 완료! (신규 ${collectedLogs}건 · 누적 ${totalAll}건 → ${targetLabel} 종합의견 AI에 자동 연결됨)`,
-          'success',
-        );
-      } finally {
-        await api.restoreToolTab();
-        batchRunning = false;
-        btn.disabled = false;
-        $('btnStopNeisBatch').classList.add('hidden');
-        setProgress(false);
-      }
-    });
-
-    // 창체 / 행특: 현재 화면에서 바로 나이스 [누가기록] 불러오기 (자동 메뉴 이동 → 누가기록 탭 → 전체 일자 수집 → 도구 탭 복귀!)
-    $('btnDirectPullNugaFromNeis').addEventListener('click', async () => {
-      if (batchRunning) return;
-      const btn = $('btnDirectPullNugaFromNeis');
-      btn.disabled = true;
-      batchRunning = true;
-      aiBatchCancelled = false;
-      $('btnStopNeisBatch').classList.remove('hidden');
-
-      const subArea = persisted.creativeSubArea || 'auto';
-      const nugaMode = activeMode === 'creative' ? 'creativeNuga' : 'behaviorNuga';
-      const bucket = getNugaBucketKey(activeMode);
-      const areaLabel = getNugaBucketLabel(activeMode);
-
-      try {
-        setProgress(true, `🧭 나이스 [${areaLabel}] 화면으로 자동 이동·조회 중…`, 5);
-
-        const prep = await api.prepareScreen({
-          mode: activeMode,
-          subArea,
-          subject: persisted.subjectName || '',
-          groupSelection: getActiveGroupSelection(),
-          wantNuga: true,
-          autoSearch: true,
-          keepOnNeis: true,
-        });
-        if (!prep || !prep.ok) {
-          showToast((prep && prep.error) || `나이스 [${areaLabel}] 화면을 열지 못했습니다.`, 'warn');
-          return;
-        }
-
-        const datesRes = await api.readActivityDates({ mode: nugaMode, subArea, autoNavigate: false });
-        let collectedCount = 0;
-        let visitedDates = 0;
-
-        if (datesRes && datesRes.ok && Array.isArray(datesRes.dates) && datesRes.dates.length > 0) {
-          const dates = datesRes.dates;
-          let permErrStreak = 0;
-          for (let i = 0; i < dates.length; i++) {
-            if (aiBatchCancelled) break;
-            const act = dates[i];
-            setProgress(
-              true,
-              `📥 [${areaLabel}] 수집 중 (${i + 1}/${dates.length}): ${act.dateLabel}${act.schedule ? ` · ${act.schedule}` : ''}`,
-              ((i + 1) / dates.length) * 100,
-            );
-            const selRes = await api.selectActivityDate(act);
-            if (selRes && selRes.permissionError) {
-              permErrStreak++;
-              if (permErrStreak >= 2) {
-                showToast('나이스 [자료권한이 존재하지 않습니다 (CM000)] 안내가 연속 발생해 수집을 중단했습니다. 담당 학급·동아리·영역 권한을 확인해 주세요.', 'warn');
-                break;
-              }
-              continue;
-            }
-            permErrStreak = 0;
-            if (!selRes || !selRes.ok) continue;
-            visitedDates++;
-            const rRes = await api.readRoster({ mode: nugaMode, subArea, autoNavigate: false, fastCprOnly: true });
-            if (rRes && rRes.ok && Array.isArray(rRes.students)) {
-              const valid = rRes.students
-                .filter((s) => s && (s.name || '').trim() && (s.text || '').trim())
-                .map((s) => ({
-                  no: String(s.no || ''),
-                  name: String(s.name || ''),
-                  date: act.dateLabel || String(s.date || ''),
-                  schedule: act.schedule || '',
-                  text: String(s.text || ''),
-                }));
-              if (valid.length > 0) {
-                mergeIntoNugaArchive(bucket, valid);
-                collectedCount += valid.length;
-              }
-            }
-          }
-        } else {
-          // 활동일자 표가 없는 단일 그리드형 누가기록(예: 행동특성 누가기록) 직접 읽기
-          setProgress(true, `📥 [${areaLabel}] 데이터 읽는 중…`, 50);
-          const rRes = await api.readRoster({ mode: nugaMode, subArea, autoNavigate: false });
-          if (rRes && rRes.ok && Array.isArray(rRes.students)) {
-            const valid = rRes.students
-              .filter((s) => s && (s.name || '').trim() && (s.text || '').trim())
-              .map((s) => ({
-                no: String(s.no || ''),
-                name: String(s.name || ''),
-                date: String(s.date || ''),
-                schedule: '',
-                text: String(s.text || ''),
-              }));
-            if (valid.length > 0) {
-              mergeIntoNugaArchive(bucket, valid);
-              collectedCount += valid.length;
-            }
-          }
-        }
-
-        // 창체 화면이면 [학생부자료기록] 탭으로 깔끔히 복귀
-        if (activeMode === 'creative') {
-          await api.clickSubTab({ tabLabel: '학생부자료기록' });
-        }
-
-        await api.saveState({ nugaArchive: persisted.nugaArchive });
-        renderNugaStatusBars();
-        renderDetailPanel();
-
-        const allLogs = getAllNugaLogsForMode(activeMode);
-        const stuCnt = new Set(allLogs.map((l) => l.name)).size;
-        if (allLogs.length > 0) {
-          showToast(
-            aiBatchCancelled
-              ? `누가기록 수집 중지됨 (누적 ${stuCnt}명 · ${allLogs.length}건)`
-              : `[${areaLabel}] 자동 불러오기 완료! (${visitedDates > 0 ? `${visitedDates}일 순회 · ` : ''}신규 ${collectedCount}건 / 누적 ${stuCnt}명 · ${allLogs.length}건)`,
-            'success',
-          );
-        } else {
-          showToast(`나이스 [${areaLabel}] 화면에 저장된 누가기록이 아직 없습니다.`, 'warn');
-        }
-      } finally {
-        await api.restoreToolTab();
-        batchRunning = false;
-        btn.disabled = false;
-        $('btnStopNeisBatch').classList.add('hidden');
-        setProgress(false);
-      }
-    });
-
-    // 창체 / 행특: 누가기록 자동 연결 컨트롤
-    $('chkUseNugaForAi').addEventListener('change', (e) => {
-      persisted.useNugaForAi = Boolean(e.target.checked);
-      scheduleSave();
-    });
-
-    $('btnPullNugaToKeywords').addEventListener('click', () => {
-      const allLogs = getAllNugaLogsForMode(activeMode);
-      if (allLogs.length === 0) {
-        showToast(`연결된 ${getNugaBucketLabel(activeMode)}이 없습니다. 먼저 누가기록 탭에서 수집하거나 입력해 주세요.`, 'warn');
-        return;
-      }
-      const rows = getRows();
-      const byName = new Map(rows.map((r) => [String(r.name || '').trim(), r]));
-      // 명렬이 비어있으면 누가기록 학생 명단으로 자동 생성
-      if (rows.length === 0) {
-        const seen = new Set();
-        allLogs.forEach((l) => {
-          if (!l.name || seen.has(l.name)) return;
-          seen.add(l.name);
-          const item = { no: l.no || String(rows.length + 1), name: l.name, keywords: '', text: '', date: '' };
-          rows.push(item);
-          byName.set(l.name, item);
-        });
-      }
-      let updated = 0;
-      rows.forEach((st) => {
-        const logs = getLinkedNugaLogsForStudent(st.name, activeMode);
-        if (logs.length === 0) return;
-        const summary = logs.map((l) => {
-          const meta = [l.date, l.schedule].filter(Boolean).join(' ');
-          return `${meta ? `[${meta}] ` : ''}${l.text}`;
-        }).join('\n');
-        st.keywords = summary;
-        updated++;
-      });
-      setRows(rows);
-      renderRosterTable();
-      renderDetailPanel();
-      showToast(`${updated}명의 누적 누가기록을 관찰 키워드 칸에 반영했습니다!`, 'success');
-    });
-
-    $('btnAiSynthOne').addEventListener('click', async () => {
-      const btn = $('btnAiSynthOne');
-      btn.disabled = true;
-      try {
-        const ok = await runAiForStudent(selectedIdx, 'synthesize');
-        if (ok) showToast('연결된 일자별 누가기록을 종합해 문구를 완성했습니다!', 'success');
-      } finally { btn.disabled = false; }
-    });
-
-    $('btnAiSynthFromNuga').addEventListener('click', async () => {
-      const allLogs = getAllNugaLogsForMode(activeMode);
-      let rows = getRows();
-      // 명렬이 비어 있으면 누가기록 아카이브에서 학생 명단을 먼저 자동 구성
-      if (rows.length === 0 && allLogs.length > 0) {
-        const seen = new Set();
-        allLogs.forEach((l) => {
-          if (!l.name || seen.has(l.name)) return;
-          seen.add(l.name);
-          rows.push({ no: l.no || String(rows.length + 1), name: l.name, keywords: '', text: '', date: '' });
-        });
-        setRows(rows);
-        renderRosterTable();
-      }
-      const indices = checkedSet.size > 0
-        ? Array.from(checkedSet)
-        : rows.map((_, i) => i).filter((i) => getLinkedNugaLogsForStudent(rows[i].name, activeMode).length > 0 || (rows[i].keywords || '').trim());
-
-      if (indices.length === 0) {
-        showToast(`종합할 누가기록이 연결된 학생이 없습니다. 먼저 ${activeMode === 'creative' ? '[📋 창체누가]' : '[📝 행동누가]'}에서 수집·입력해 주세요.`, 'warn');
-        return;
-      }
-
-      aiBatchCancelled = false;
-      $('btnStopNeisBatch').classList.remove('hidden');
-      let done = 0;
-      for (const idx of indices) {
-        if (aiBatchCancelled) break;
-        setProgress(true, `✨ '${rows[idx].name || `${idx + 1}번`}' 누가기록 → 종합의견 생성 중 (${done + 1}/${indices.length})`, (done / indices.length) * 100);
-        await runAiForStudent(idx, 'synthesize');
-        done++;
-      }
-      setProgress(false);
-      $('btnStopNeisBatch').classList.add('hidden');
-      showToast(
-        aiBatchCancelled
-          ? `종합 생성을 중지했습니다 (${done}명 완료)`
-          : `${done}명의 일자별 누가기록을 종합해 ${activeMode === 'behavior' ? '행동특성(900B)' : '창체 특기사항'}을 완성했습니다!`,
-        'success',
-      );
     });
 
     $('btnGoNeisMenu').addEventListener('click', async () => {
@@ -2235,6 +1894,494 @@
         const ok = await runAiForStudent(selectedIdx, 'generate');
         if (ok) showToast('문구 생성을 완료했습니다!', 'success');
       } finally { btn.disabled = false; }
+    });
+
+    $('btnFixOneTypos').addEventListener('click', async () => {
+      const rows = getRows();
+      const st = rows[selectedIdx];
+      if (!st || !(st.text || '').trim()) {
+        showToast('정돈할 본문이 비어 있습니다.', 'warn');
+        return;
+      }
+      let nextText = String(st.text || '');
+      const fixes = [];
+      for (const rule of LIVE_TYPO_RULES) {
+        rule.pattern.lastIndex = 0;
+        if (rule.pattern.test(nextText)) {
+          rule.pattern.lastIndex = 0;
+          nextText = nextText.replace(rule.pattern, rule.fix);
+          fixes.push(`${rule.wrong}→${rule.fix}`);
+        }
+      }
+      const res = await api.autoFixTypos({ text: nextText, mode: activeMode });
+      if (res && res.ok && res.fixedText !== undefined) {
+        nextText = res.fixedText;
+        if (Array.isArray(res.appliedFixes)) {
+          res.appliedFixes.forEach((f) => { if (!fixes.includes(f)) fixes.push(f); });
+        }
+      }
+      if (nextText !== st.text) {
+        st.text = nextText;
+        scheduleSave();
+        renderRosterTable();
+        renderDetailPanel();
+        showToast(`오타·띄어쓰기 정돈 완료: ${fixes.slice(0, 4).join(', ')}`, 'success');
+      } else {
+        showToast('자동 정돈할 오타나 띄어쓰기 오류가 없습니다!', 'info');
+      }
+    });
+
+    // ==================== 외부 고수준 AI 프롬프트 스튜디오 (개인 / 일괄) ====================
+    let promptStudioMode = 'single'; // 'single' | 'batch'
+
+    const getPromptTargetAreaLabel = () => {
+      const meta = getActiveModeMeta();
+      const subMap = { auto: '자율·자치활동', club: '동아리활동', career: '진로활동' };
+      if (activeMode === 'setuk') {
+        const subj = (persisted.subjectName || '').trim();
+        const grp = getActiveGroupSelection();
+        return `교과 세부능력 및 특기사항${subj ? ` (${subj})` : ''}${grp ? ` [${grp.label}]` : ''}`;
+      }
+      if (activeMode === 'behavior') return '행동특성 및 종합의견';
+      if (activeMode === 'creative') {
+        const subLbl = subMap[persisted.creativeSubArea || 'auto'] || '자율·자치활동';
+        const grp = getActiveGroupSelection();
+        return `창의적 체험활동 - ${subLbl}${grp ? ` [${grp.label}]` : ''}`;
+      }
+      if (activeMode === 'attendance') return '출결 특기사항';
+      return meta.name || '학교생활기록부';
+    };
+
+    const getPromptBatchTargetIndices = () => {
+      const rows = getRows();
+      if (checkedSet.size > 0) return Array.from(checkedSet).sort((a, b) => a - b).filter((i) => rows[i]);
+      return rows.map((_, i) => i);
+    };
+
+    const buildExternalAiPrompt = () => {
+      const rows = getRows();
+      const maxB = getMaxBytes();
+      const approxChars = Math.floor(maxB / 3);
+      const targetMinChars = Math.max(60, Math.floor(approxChars * 0.78));
+      const targetMaxChars = Math.max(80, Math.floor(approxChars * 0.92));
+      const areaLabel = getPromptTargetAreaLabel();
+      const includeExisting = $('pmIncludeExisting') ? $('pmIncludeExisting').checked : false;
+      const customNote = ($('pmCustomInstruction') ? $('pmCustomInstruction').value : '').trim();
+
+      const commonRules = [
+        `[작성 대상] ${areaLabel}`,
+        `[4세대 나이스 용량 제한] 최대 ${maxB.toLocaleString('ko-KR')} Byte (한글 3B / 영문·공백 1B / 줄바꿈 2B 기준, 한글 약 ${approxChars}자 이내 — 절대 초과 금지! 권장 분량: 공백 포함 약 ${targetMinChars}~${targetMaxChars}자)`,
+        '',
+        '[교육부 학교생활기록부 기재요령 필수 준수사항]',
+        '1. 기재 금지 항목 절대 미포함: 특정 대학명, 공인어학시험(TOEIC/TOEFL/TEPS 등), 교외 대회·수상, 논문·특허·도서 출간, 모의고사·수능 등급/점수, 특정 기업·상호·브랜드명, 사교육(학원·과외·인강), 부모·친인척의 직업 및 사회·경제적 지위 암시 표현.',
+        '2. 학생 실명 기재 금지: 본문에 학생 이름을 직접 적지 말고 주어를 생략하여 서술.',
+        activeMode === 'attendance'
+          ? '3. 출결 특기사항 기준에 맞춰 간결하고 객관적으로 기재.'
+          : '3. 문체: 객관적 관찰 사실과 구체적 활동·성장 변화 중심으로 서술하며, 모든 문장은 명사형 종결어미(~함., ~임., ~보임., ~드러남., ~돋보임.)로 끝맺고 문장 끝에 마침표(.)를 붙임. 느낌표(!), 물음표(?), 말줄임표(..), 추측성 표현(~인 듯함) 사용 금지.',
+        '4. 맞춤법과 띄어쓰기를 정확하게 지키고, 한 문단(줄바꿈 없이)으로 자연스럽게 연결.',
+      ];
+      if (customNote) {
+        commonRules.push(`5. 교사 추가 지시사항: ${customNote}`);
+      }
+
+      if (promptStudioMode === 'single') {
+        const st = rows[selectedIdx];
+        if (!st) return '학생을 먼저 선택하거나 명렬을 불러와 주세요.';
+        const dataLines = [
+          '',
+          `[학생 참고 자료 — 번호: ${st.no || selectedIdx + 1}번 / 성명: ${st.name || '미입력'} (※ 성명은 본문에 기재 금지)]`,
+          `- 관찰 키워드·활동 메모: ${(st.keywords || '').trim() || '(미입력)'}`,
+        ];
+        if (includeExisting && (st.text || '').trim()) {
+          dataLines.push(`- 기존 작성 본문 (참고하여 더 구체적이고 세련되게 보완·개선):\n  ${st.text.trim()}`);
+        }
+        dataLines.push(
+          '',
+          '[출력 형식]',
+          '- 인사말, 설명, 번호, 학생 이름, 글자수 표기 없이 바로 나이스에 붙여넣을 수 있는 최종 생기부 본문 한 문단만 출력해 주세요.',
+        );
+        return [...commonRules, ...dataLines].join('\n');
+      }
+
+      // 일괄 모드
+      const indices = getPromptBatchTargetIndices();
+      if (indices.length === 0) return '명렬에 학생이 없습니다. 먼저 [📥 나이스 명렬] 또는 [📋 엑셀 복붙]으로 학생을 불러와 주세요.';
+      const lines = [
+        ...commonRules,
+        '6. 개별화 원칙: 학생마다 문장 구조, 첫 문장 시작 패턴, 핵심 어휘가 중복되지 않도록 각 학생의 관찰 자료에 맞춰 개성 있게 작성.',
+        '',
+        '[출력 형식 — 아래 구분 태그를 반드시 정확히 지켜 주세요 (자동 매칭 반영용)]',
+        '[번호|성명]',
+        '해당 학생의 생기부 본문 (줄바꿈 없는 한 문단)',
+        '',
+        '※ 위 형식 외에 인사말·요약·글자수 표기·코드블록(```)은 출력하지 마세요.',
+        '',
+        `[학생별 관찰 자료 — 총 ${indices.length}명]`,
+      ];
+      indices.forEach((idx) => {
+        const st = rows[idx];
+        const noStr = String(st.no || idx + 1).trim();
+        const nmStr = String(st.name || `학생${noStr}`).trim();
+        const kw = (st.keywords || '').trim();
+        lines.push(`\n[${noStr}|${nmStr}]`);
+        if (kw) lines.push(`- 관찰 키워드: ${kw}`);
+        if (includeExisting && (st.text || '').trim()) {
+          lines.push(`- 기존 본문(보완 참고): ${st.text.trim()}`);
+        }
+        if (!kw && !(includeExisting && (st.text || '').trim())) {
+          lines.push('- 관찰 키워드: (미입력 — 교과/학급 기본 성실 참여 중심으로 자연스럽게 작성)');
+        }
+      });
+      return lines.join('\n');
+    };
+
+    const cleanSingleAiResult = (rawText) => {
+      let s = String(rawText || '').replace(/\r\n/g, '\n').trim();
+      s = s.replace(/^```[a-zA-Z]*\n?/, '').replace(/\n?```$/, '').trim();
+      // 혹시 첫 줄에 [1|구민채] / 1번 구민채: 같은 헤더가 섞여 있으면 제거
+      s = s.replace(/^\*{0,2}\[\s*\d+\s*[|·\-:/]\s*[가-힣]{2,5}\s*\]\*{0,2}\s*\n?/, '');
+      s = s.replace(/^(?:#{1,4}\s*)?\*{0,2}\d+\s*(?:번|[.)])\s*[가-힣]{2,5}\*{0,2}\s*[:：\-]?\s*\n?/, '');
+      // 괄호로 붙은 (485자 / 1,420B) 꼬리표 제거
+      s = s.replace(/\s*\(\s*(?:약\s*)?\d+\s*자(?:\s*[,/|·]\s*\d[\d,]*\s*(?:B|Byte|바이트))?\s*\)\s*$/i, '');
+      return s.trim();
+    };
+
+    const parseExternalAiBatchOutput = (rawText, rosterRows) => {
+      const cleaned = String(rawText || '')
+        .replace(/\r\n/g, '\n')
+        .replace(/^```[a-zA-Z]*\n?/gm, '')
+        .replace(/\n?```$/gm, '')
+        .trim();
+      if (!cleaned) return [];
+
+      const byNoName = new Map();
+      const byName = new Map();
+      const byNo = new Map();
+      rosterRows.forEach((r, idx) => {
+        const no = String(r.no || '').replace(/[^0-9]/g, '');
+        const nm = String(r.name || '').trim();
+        if (no && nm) byNoName.set(`${no}|${nm}`, idx);
+        if (nm && !byName.has(nm)) byName.set(nm, idx);
+        if (no && !byNo.has(no)) byNo.set(no, idx);
+      });
+
+      const resolveRowIdx = (noRaw, nameRaw) => {
+        const no = String(noRaw || '').replace(/[^0-9]/g, '');
+        const nm = String(nameRaw || '').trim();
+        if (no && nm && byNoName.has(`${no}|${nm}`)) return byNoName.get(`${no}|${nm}`);
+        if (nm && byName.has(nm)) return byName.get(nm);
+        if (no && byNo.has(no)) return byNo.get(no);
+        return -1;
+      };
+
+      const sanitizeBody = (body) => String(body || '')
+        .replace(/\s*\(\s*(?:약\s*)?\d+\s*자(?:\s*[,/|·]\s*\d[\d,]*\s*(?:B|Byte|바이트))?\s*\)\s*$/i, '')
+        .replace(/^\s*[-–—:]+\s*/, '')
+        .replace(/\n+/g, ' ')
+        .replace(/ {2,}/g, ' ')
+        .trim();
+
+      // 1순위: JSON 배열 파싱 시도
+      if (cleaned.startsWith('[') && cleaned.endsWith(']')) {
+        try {
+          const arr = JSON.parse(cleaned);
+          if (Array.isArray(arr)) {
+            const out = [];
+            arr.forEach((it) => {
+              if (!it || typeof it !== 'object') return;
+              const txt = sanitizeBody(it.text || it.content || it.body || it.내용 || '');
+              const rowIdx = resolveRowIdx(it.no || it.번호, it.name || it.성명 || it.이름);
+              if (rowIdx >= 0 && txt) out.push({ rowIdx, no: rosterRows[rowIdx].no, name: rosterRows[rowIdx].name, text: txt });
+            });
+            if (out.length > 0) return out;
+          }
+        } catch {}
+      }
+
+      // 2순위: 라인 기반 헤더 파서 ([1|구민채], [1번 구민채], ### 1번 구민채, 1. 구민채:, 1\t구민채\t내용, | 1 | 구민채 | 내용 |)
+      const lines = cleaned.split('\n');
+      const entries = [];
+      let current = null;
+
+      const flush = () => {
+        if (!current) return;
+        const txt = sanitizeBody(current.lines.join(' '));
+        if (txt && current.rowIdx >= 0) {
+          entries.push({
+            rowIdx: current.rowIdx,
+            no: rosterRows[current.rowIdx].no,
+            name: rosterRows[current.rowIdx].name,
+            text: txt,
+          });
+        }
+        current = null;
+      };
+
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line || /^[-=]{3,}$/.test(line)) continue;
+
+        // 탭 구분 (번호\t성명\t내용)
+        if (rawLine.includes('\t')) {
+          const cols = rawLine.split('\t').map((c) => c.trim());
+          if (cols.length >= 3) {
+            const rIdx = resolveRowIdx(cols[0], cols[1]);
+            const body = sanitizeBody(cols.slice(2).join(' '));
+            if (rIdx >= 0 && body) {
+              flush();
+              entries.push({ rowIdx: rIdx, no: rosterRows[rIdx].no, name: rosterRows[rIdx].name, text: body });
+              continue;
+            }
+          } else if (cols.length === 2) {
+            const rIdx = resolveRowIdx('', cols[0]);
+            const body = sanitizeBody(cols[1]);
+            if (rIdx >= 0 && body) {
+              flush();
+              entries.push({ rowIdx: rIdx, no: rosterRows[rIdx].no, name: rosterRows[rIdx].name, text: body });
+              continue;
+            }
+          }
+        }
+
+        // 마크다운 표 (| 1 | 구민채 | 내용 |)
+        if (line.startsWith('|') && line.endsWith('|')) {
+          const cells = line.slice(1, -1).split('|').map((c) => c.trim());
+          if (cells.length >= 3 && !/^[-:\s]+$/.test(cells[0])) {
+            const rIdx = resolveRowIdx(cells[0], cells[1]);
+            const body = sanitizeBody(cells.slice(2).join(' '));
+            if (rIdx >= 0 && body) {
+              flush();
+              entries.push({ rowIdx: rIdx, no: rosterRows[rIdx].no, name: rosterRows[rIdx].name, text: body });
+              continue;
+            }
+          }
+        }
+
+        // 헤더 패턴 1: [1|구민채] / **[1|구민채]** / [1번 구민채] / [1. 구민채]
+        const mBracket = line.match(/^(?:#{1,4}\s*)?(?:\*{1,2})?\[\s*(\d{1,3})\s*(?:번|[|·\-:/.,\s])\s*([가-힣]{2,5})\s*\](?:\*{1,2})?\s*[:：\-]?\s*(.*)$/);
+        if (mBracket) {
+          const rIdx = resolveRowIdx(mBracket[1], mBracket[2]);
+          if (rIdx >= 0) {
+            flush();
+            current = { rowIdx: rIdx, lines: mBracket[3] ? [mBracket[3]] : [] };
+            continue;
+          }
+        }
+
+        // 헤더 패턴 2: ### 1번 구민채 / **1번 구민채** / 1번 구민채: / 1. 구민채: / 1) 구민채 -
+        const mNumName = line.match(/^(?:#{1,4}\s*)?(?:\*{1,2})?(\d{1,3})\s*(?:번|[.)])\s*([가-힣]{2,5})(?:\*{1,2})?\s*(?:[:：\-–—]\s*(.*)|$)/);
+        if (mNumName) {
+          const rIdx = resolveRowIdx(mNumName[1], mNumName[2]);
+          if (rIdx >= 0) {
+            flush();
+            current = { rowIdx: rIdx, lines: mNumName[3] ? [mNumName[3]] : [] };
+            continue;
+          }
+        }
+
+        // 헤더 패턴 3: [구민채] / **구민채**: / 구민채: (명렬에 실제 있는 이름일 때만!)
+        const mNameOnly = line.match(/^(?:#{1,4}\s*)?(?:\*{1,2}|\[)?([가-힣]{2,5})(?:\*{1,2}|\])?\s*[:：]\s*(.*)$/);
+        if (mNameOnly) {
+          const rIdx = resolveRowIdx('', mNameOnly[1]);
+          if (rIdx >= 0) {
+            flush();
+            current = { rowIdx: rIdx, lines: mNameOnly[2] ? [mNameOnly[2]] : [] };
+            continue;
+          }
+        }
+
+        if (current) {
+          current.lines.push(line);
+        }
+      }
+      flush();
+
+      // 중복 rowIdx가 있으면 마지막 항목 유지
+      const dedup = new Map();
+      entries.forEach((e) => dedup.set(e.rowIdx, e));
+      return Array.from(dedup.values()).sort((a, b) => a.rowIdx - b.rowIdx);
+    };
+
+    const refreshPromptStudioUi = () => {
+      const rows = getRows();
+      const isSingle = promptStudioMode === 'single';
+      document.querySelectorAll('#pmModeGroup .pm-seg-btn').forEach((b) => {
+        b.classList.toggle('active', b.dataset.pmode === promptStudioMode);
+      });
+      if ($('pmBatchOverwriteWrap')) {
+        $('pmBatchOverwriteWrap').style.visibility = isSingle ? 'hidden' : 'visible';
+      }
+      if (isSingle) {
+        const st = rows[selectedIdx];
+        $('pmScopeInfo').textContent = st
+          ? `대상: ${st.no ? `${st.no}번 ` : ''}${st.name || '이름없음'} (1명)`
+          : '대상: 선택된 학생 없음';
+        $('pmResultInput').placeholder = 'ChatGPT · Claude · Gemini 등에서 생성된 문구를 여기에 붙여넣은 뒤 [✅ 본문에 적용]을 누르세요.';
+        $('btnApplyPromptResult').textContent = '✅ 현재 학생 본문에 적용';
+      } else {
+        const targets = getPromptBatchTargetIndices();
+        $('pmScopeInfo').textContent = checkedSet.size > 0
+          ? `대상: 체크된 ${targets.length}명 (일괄)`
+          : `대상: 전체 ${targets.length}명 (일괄)`;
+        $('pmResultInput').placeholder = '외부 AI가 생성한 전체 결과를 그대로 붙여넣으세요.\n\n[1|구민채]\n수업에 적극 참여하며 핵심 개념을 논리적으로 정리함.\n\n[2|김민지]\n모둠 활동에서 협력적 태도로 과제를 주도함.';
+        $('btnApplyPromptResult').textContent = '✅ 매칭된 학생 일괄 적용';
+      }
+
+      const promptText = buildExternalAiPrompt();
+      $('pmPromptOutput').value = promptText;
+      $('pmPromptMeta').textContent = `${promptText.length.toLocaleString('ko-KR')}자`;
+      updatePromptMatchPreview();
+    };
+
+    const updatePromptMatchPreview = () => {
+      const badge = $('pmMatchPreview');
+      if (!badge) return;
+      const raw = ($('pmResultInput') ? $('pmResultInput').value : '').trim();
+      if (!raw) {
+        badge.className = 'pm-match-badge';
+        badge.textContent = '결과 대기 중';
+        return;
+      }
+      const maxB = getMaxBytes();
+      if (promptStudioMode === 'single') {
+        const cleanTxt = cleanSingleAiResult(raw);
+        const bytes = calcNeisBytes(cleanTxt);
+        if (bytes > maxB) {
+          badge.className = 'pm-match-badge err';
+          badge.textContent = `${bytes.toLocaleString('ko-KR')} / ${maxB.toLocaleString('ko-KR')}B (+${bytes - maxB}B 초과)`;
+        } else {
+          badge.className = 'pm-match-badge ok';
+          badge.textContent = `적용 가능 · ${bytes.toLocaleString('ko-KR')} / ${maxB.toLocaleString('ko-KR')}B`;
+        }
+      } else {
+        const rows = getRows();
+        const matched = parseExternalAiBatchOutput(raw, rows);
+        const targetCnt = getPromptBatchTargetIndices().length;
+        if (matched.length === 0) {
+          badge.className = 'pm-match-badge warn';
+          badge.textContent = '매칭 0명 ([번호|성명] 형식 확인)';
+        } else {
+          const overCnt = matched.filter((m) => calcNeisBytes(m.text) > maxB).length;
+          badge.className = overCnt > 0 ? 'pm-match-badge warn' : 'pm-match-badge ok';
+          badge.textContent = overCnt > 0
+            ? `${matched.length}/${targetCnt}명 매칭 (바이트 초과 ${overCnt}명)`
+            : `✅ ${matched.length}/${targetCnt}명 자동 매칭됨`;
+        }
+      }
+    };
+
+    const openPromptStudio = (mode = 'single') => {
+      const rows = getRows();
+      if (rows.length === 0) {
+        showToast('먼저 [📥 나이스 명렬] 또는 [📋 엑셀 복붙]으로 학생을 추가해 주세요.', 'warn');
+        return;
+      }
+      promptStudioMode = mode === 'batch' ? 'batch' : 'single';
+      $('pmResultInput').value = '';
+      $('promptStudioModal').classList.remove('hidden');
+      refreshPromptStudioUi();
+    };
+
+    $('btnPromptOne').addEventListener('click', () => openPromptStudio('single'));
+    $('btnPromptBatch').addEventListener('click', () => openPromptStudio('batch'));
+
+    document.querySelectorAll('#pmModeGroup .pm-seg-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        promptStudioMode = btn.dataset.pmode === 'batch' ? 'batch' : 'single';
+        refreshPromptStudioUi();
+      });
+    });
+    if ($('pmIncludeExisting')) {
+      $('pmIncludeExisting').addEventListener('change', refreshPromptStudioUi);
+    }
+    if ($('pmCustomInstruction')) {
+      $('pmCustomInstruction').addEventListener('input', refreshPromptStudioUi);
+    }
+    if ($('pmResultInput')) {
+      $('pmResultInput').addEventListener('input', updatePromptMatchPreview);
+    }
+
+    $('btnCopyExternalPrompt').addEventListener('click', async () => {
+      const text = $('pmPromptOutput').value;
+      if (!text) return;
+      await api.copyText(text);
+      showToast(
+        promptStudioMode === 'single'
+          ? '개인용 고수준 AI 프롬프트를 클립보드에 복사했습니다! ChatGPT·Claude·Gemini에 바로 붙여넣으세요.'
+          : '일괄 고수준 AI 프롬프트를 클립보드에 복사했습니다! 생성 결과를 오른쪽 칸에 붙여넣으면 자동 매칭됩니다.',
+        'success',
+      );
+    });
+
+    $('btnPasteFromClipboard').addEventListener('click', async () => {
+      let clip = '';
+      try {
+        const res = await api.readClipboard();
+        if (res && res.ok) clip = res.text || '';
+      } catch {}
+      if (!clip && navigator.clipboard && navigator.clipboard.readText) {
+        try { clip = await navigator.clipboard.readText(); } catch {}
+      }
+      if (!clip.trim()) {
+        showToast('클립보드에 붙여넣을 텍스트가 없습니다.', 'warn');
+        return;
+      }
+      $('pmResultInput').value = clip;
+      updatePromptMatchPreview();
+      showToast('클립보드 내용을 붙여넣었습니다! 확인 후 [✅ 본문에 적용]을 눌러 주세요.', 'info');
+    });
+
+    $('btnApplyPromptResult').addEventListener('click', () => {
+      const raw = ($('pmResultInput').value || '').trim();
+      if (!raw) {
+        showToast('외부 AI에서 생성된 문구를 먼저 오른쪽 칸에 붙여넣어 주세요.', 'warn');
+        return;
+      }
+      const rows = getRows();
+      if (promptStudioMode === 'single') {
+        const st = rows[selectedIdx];
+        if (!st) return;
+        const cleanTxt = cleanSingleAiResult(raw);
+        if (!cleanTxt) {
+          showToast('적용할 문구가 비어 있습니다.', 'warn');
+          return;
+        }
+        st.text = cleanTxt;
+        scheduleSave();
+        renderRosterTable();
+        renderDetailPanel();
+        $('promptStudioModal').classList.add('hidden');
+        showToast(`'${st.name || '학생'}' 본문에 외부 AI 생성 문구를 적용했습니다!`, 'success');
+      } else {
+        const matched = parseExternalAiBatchOutput(raw, rows);
+        if (matched.length === 0) {
+          showToast('매칭된 학생이 없습니다. [번호|성명] 또는 "1번 홍길동:" 형식인지 확인해 주세요.', 'warn');
+          return;
+        }
+        const onlyEmpty = Boolean($('pmOnlyEmpty') && $('pmOnlyEmpty').checked);
+        let applied = 0;
+        let skipped = 0;
+        matched.forEach((m) => {
+          const st = rows[m.rowIdx];
+          if (!st) return;
+          if (onlyEmpty && (st.text || '').trim()) {
+            skipped++;
+            return;
+          }
+          st.text = m.text;
+          applied++;
+        });
+        scheduleSave();
+        renderRosterTable();
+        renderDetailPanel();
+        $('promptStudioModal').classList.add('hidden');
+        showToast(
+          skipped > 0
+            ? `${applied}명 일괄 적용 완료! (기존 본문 보호 ${skipped}명 건너뜀)`
+            : `✅ ${applied}명의 학생 본문에 외부 AI 생성 문구를 일괄 적용했습니다!`,
+          'success',
+        );
+      }
     });
 
     $('btnAiTrimOne').addEventListener('click', async () => {
@@ -2545,14 +2692,13 @@
       setProgress(true, `4세대 나이스로 ${targetList.length}명 일괄 입력을 시작합니다…`, 2);
 
       try {
-        const actDate = (activeMode === 'creativeNuga' || activeMode === 'behaviorNuga') ? getSelectedActivityDate() : null;
         const res = await api.runBatch({
           mode: activeMode,
           subArea: persisted.creativeSubArea || 'auto',
           subject: persisted.subjectName || '',
           groupSelection: getActiveGroupSelection(),
           students: targetList,
-          activityDate: actDate,
+          activityDate: null,
           fillStrategy: persisted.fillStrategy || 'overwrite',
           delayMs: persisted.delayMs || 320,
         });
