@@ -130,7 +130,8 @@ const keepAliveStatus = {
   secondAuthSeconds: null,
   syncedAt: 0,
   extendCount: 0,
-  lastFallbackAt: 0,
+  lastFallbackAt: Date.now(),
+  lastAutoExtendAttemptAt: 0,
 };
 
 const updateInfo = {
@@ -976,7 +977,7 @@ function applyWindowMode(nextMode) {
   broadcastState();
 }
 
-async function runKeepAliveAcrossServices(manualTrigger = false) {
+async function runKeepAliveAcrossServices(manualTrigger = false, { readOnlySync = false } = {}) {
   if (keepAliveRunning) return;
   const cfg = store.getAll();
   keepAliveStatus.enabled = Boolean(cfg.keepAlive && cfg.keepAlive.enabled);
@@ -996,7 +997,9 @@ async function runKeepAliveAcrossServices(manualTrigger = false) {
   try {
     const fallbackMs = Math.max(5, Number(cfg.keepAlive.fallbackIntervalMinutes) || 20) * 60 * 1000;
     const now = Date.now();
-    const forceFallback = manualTrigger || (now - keepAliveStatus.lastFallbackAt >= fallbackMs);
+    // 자동 연장은 최소 60초 쿨다운을 두어 1초마다 반복 클릭/알림되는 현상을 원천 차단
+    const allowAutoExtend = !readOnlySync && (manualTrigger || (now - (keepAliveStatus.lastAutoExtendAttemptAt || 0) >= 60 * 1000));
+    const forceFallback = !readOnlySync && (manualTrigger || (now - (keepAliveStatus.lastFallbackAt || now) >= fallbackMs));
 
     let anyExtended = false;
     let displayRemaining = null;
@@ -1013,6 +1016,8 @@ async function runKeepAliveAcrossServices(manualTrigger = false) {
           secondAuthThresholdMinutes: 10,
           autoConfirmDialog: cfg.keepAlive.autoConfirmDialog,
           forceFallback,
+          allowExtend: allowAutoExtend,
+          manualTrigger,
         });
         if (res.sawTimer) sawAnyTimer = true;
         // 상단 바 표시 시간은 현재 활성 서비스 탭 > 나이스 > K-에듀파인 > 업무포털 순으로 우선 동기화!
@@ -1037,16 +1042,17 @@ async function runKeepAliveAcrossServices(manualTrigger = false) {
     keepAliveStatus.syncedAt = Date.now();
     keepAliveStatus.remainingSeconds = displayRemaining;
     keepAliveStatus.secondAuthSeconds = displaySecondAuth;
-    if (forceFallback && !sawAnyTimer) {
+    if (forceFallback) {
       keepAliveStatus.lastFallbackAt = now;
     }
     if (anyExtended) {
       keepAliveStatus.lastExtendedAt = now;
+      keepAliveStatus.lastAutoExtendAttemptAt = now;
       keepAliveStatus.lastReason = reason;
       keepAliveStatus.extendCount += 1;
       sendToast(`자동 연장 완료: ${reason}`, 'success');
-      // 연장 직후 0.8초 뒤 새 타이머 값 즉시 재동기화
-      setTimeout(() => runKeepAliveAcrossServices(false), 800);
+      // 연장 직후 1초 뒤 읽기 전용으로만 새 타이머 값 동기화 (절대 재클릭/재알림 없음!)
+      setTimeout(() => runKeepAliveAcrossServices(false, { readOnlySync: true }), 1000);
     } else if (manualTrigger) {
       sendToast('현재 화면에서 연장할 버튼이나 확인창이 아직 없습니다. (정상 유지 중)', 'info');
     }
@@ -1130,7 +1136,7 @@ async function downloadAppUpdate() {
     return { ok: false, error: '다운로드 링크를 찾지 못했습니다.' };
   }
 
-  const safeName = (updateInfo.assetName || `마이 나이스리모컨 Setup ${updateInfo.latestVersion}.exe`)
+  const safeName = (updateInfo.assetName || `교무ON Setup ${updateInfo.latestVersion}.exe`)
     .replace(/[\\/:*?"<>|]+/g, ' ')
     .trim();
   const destPath = path.join(app.getPath('downloads'), safeName);
@@ -1190,7 +1196,7 @@ function startUpdateCheckScheduler() {
 function createTray() {
   const icon = createAppIcon(true);
   tray = new Tray(icon);
-  tray.setToolTip('마이 나이스리모컨');
+  tray.setToolTip('교무ON');
 
   const buildMenu = () => Menu.buildFromTemplate([
     {

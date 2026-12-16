@@ -1,7 +1,7 @@
 {
   "name": "my-neis-remote",
   "version": "1.2.0",
-  "description": "나만의 나이스·업무포털·K-에듀파인 커스텀 리모컨",
+  "description": "교무ON — 나이스 · K-에듀파인 · 공문/품의 · 가정통신문 · 생기부 올인원 교사 업무 도구",
   "main": "src/main/main.js",
   "scripts": {
     "start": "electron .",
@@ -14,7 +14,7 @@
   },
   "build": {
     "appId": "com.custom.myneisremote",
-    "productName": "마이 나이스리모컨",
+    "productName": "교무ON",
     "directories": {
       "output": "dist"
     },

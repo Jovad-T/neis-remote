@@ -53,6 +53,8 @@ async function runKeepAliveCheck(webContents, options = {}) {
     secondAuthThresholdMinutes = 10,
     autoConfirmDialog = true,
     forceFallback = false,
+    allowExtend = true,
+    manualTrigger = false,
   } = options;
 
   const frames = getFramesSafely(webContents);
@@ -71,6 +73,8 @@ async function runKeepAliveCheck(webContents, options = {}) {
     const secondAuthThresholdSec = ${Math.max(1, Number(secondAuthThresholdMinutes) || 10)} * 60;
     const autoConfirm = ${Boolean(autoConfirmDialog)};
     const forceFallback = ${Boolean(forceFallback)};
+    const allowExtend = ${Boolean(allowExtend)};
+    const manualTrigger = ${Boolean(manualTrigger)};
     const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
     const isVisible = (el) => {
@@ -131,9 +135,11 @@ async function runKeepAliveCheck(webContents, options = {}) {
     };
 
     // 1) 이미 떠 있는 연장 / 2차인증 확인창 자동 클릭
-    const confirmedLbl = tryAutoConfirmDialog();
-    if (confirmedLbl) {
-      return { extended: true, reason: '확인창 자동 클릭 (' + confirmedLbl + ')', remainingSeconds: null, secondAuthSeconds: null, sawTimer: true };
+    if (allowExtend) {
+      const confirmedLbl = tryAutoConfirmDialog();
+      if (confirmedLbl) {
+        return { extended: true, reason: '확인창 자동 클릭 (' + confirmedLbl + ')', remainingSeconds: null, secondAuthSeconds: null, sawTimer: true };
+      }
     }
 
     // 2) 로그인 잔여시간 & 2차인증 잔여시간 각각 정확 탐색 (4세대 나이스 .cl-output/.cl-button/.cl-text 포함!)
@@ -208,10 +214,10 @@ async function runKeepAliveCheck(webContents, options = {}) {
     const reasons = [];
     let didExtend = false;
 
-    // 3) 2차인증 10분 이내 자동 연장 (또는 수동 연장 시 2차인증도 함께 연장!)
-    const need2faExtend = secondAuthEl && (
+    // 3) 2차인증 10분 이내 자동 연장 (또는 수동 연장 클릭 시에만 즉시 연장!)
+    const need2faExtend = allowExtend && secondAuthEl && (
       (secondAuthSec !== null && secondAuthSec <= secondAuthThresholdSec)
-      || forceFallback
+      || manualTrigger
     );
     if (need2faExtend) {
       triggerElClick(secondAuthEl);
@@ -225,8 +231,12 @@ async function runKeepAliveCheck(webContents, options = {}) {
       );
     }
 
-    // 4) 일반 로그인 잔여시간 자동 연장 (별도 [연장] 버튼 우선, 없으면 4세대 나이스 타이머 자체 클릭!)
-    const needLoginExtend = (loginSec !== null && loginSec <= thresholdSec) || (forceFallback && (loginEl || !sawTimer));
+    // 4) 일반 로그인 잔여시간 자동 연장 (타이머가 보이는 화면에서는 실제 임계치 이하일 때만! 타이머 없는 화면에서만 주기적 폴백!)
+    const needLoginExtend = allowExtend && (
+      (loginSec !== null && loginSec <= thresholdSec)
+      || manualTrigger
+      || (forceFallback && !sawTimer)
+    );
     if (needLoginExtend) {
       let extendBtn = null;
       let extendLabel = '';
