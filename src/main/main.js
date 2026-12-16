@@ -22,7 +22,7 @@ let DOC_TYPES; let BUILTIN_PRESETS; let COMMON_PHRASES; let EDUFINE_STANDARD_FOR
 let NOTICE_TYPES; let PAPER_STYLES; let SLIP_MODES; let SEASONAL_GREETINGS; let NOTICE_PRESETS;
 let NEIS_MODES; let QUICK_COMMON_PHRASES; let SAMPLE_STUDENTS; let autoFixNeisTypos; let runCrossAuditDatasets;
 const { ConfigStore } = require('./store');
-let buildDocxBuffer; let listGeminiModels; let generateAiDraft;
+let buildDocxBuffer; let listProviderModels; let listGeminiModels; let generateAiDraft;
 let buildNoticeDocxBuffer; let buildEdufineNoticeDraftText; let generateNoticeAiDraft;
 let fileToDataUrl; let importSchoolTemplateFile; let importSchoolImageFile; let fillAttachedTemplateBuffer;
 let importStudentsFromFile; let buildCsvBuffer; let buildAuditReportCsvBuffer; let generateNeisEntryAi;
@@ -41,6 +41,7 @@ const HOT_RELOADABLE_MODULES = [
   '../data/docMakerDefaults',
   '../data/noticeMakerDefaults',
   '../data/neisAutoDefaults',
+  './aiClient',
   './docMakerService',
   './noticeMakerService',
   './noticeTemplateService',
@@ -65,7 +66,7 @@ function loadBackendModules({ clearCache = false } = {}) {
   ({ DOC_TYPES, BUILTIN_PRESETS, COMMON_PHRASES, EDUFINE_STANDARD_FORMS } = require('../data/docMakerDefaults'));
   ({ NOTICE_TYPES, PAPER_STYLES, SLIP_MODES, SEASONAL_GREETINGS, NOTICE_PRESETS } = require('../data/noticeMakerDefaults'));
   ({ NEIS_MODES, QUICK_COMMON_PHRASES, SAMPLE_STUDENTS, autoFixNeisTypos, runCrossAuditDatasets } = require('../data/neisAutoDefaults'));
-  ({ buildDocxBuffer, listGeminiModels, generateAiDraft } = require('./docMakerService'));
+  ({ buildDocxBuffer, listProviderModels, listGeminiModels, generateAiDraft } = require('./docMakerService'));
   ({ buildNoticeDocxBuffer, buildEdufineNoticeDraftText, generateNoticeAiDraft } = require('./noticeMakerService'));
   ({ fileToDataUrl, importSchoolTemplateFile, importSchoolImageFile, fillAttachedTemplateBuffer } = require('./noticeTemplateService'));
   ({ importStudentsFromFile, buildCsvBuffer, buildAuditReportCsvBuffer, generateNeisEntryAi } = require('./neisAutoService'));
@@ -2183,8 +2184,10 @@ function registerIpcHandlers() {
 
   ipcMain.handle('docMaker:listModels', async (_e, payload = {}) => {
     const curState = store.getDocMakerState();
-    const apiKey = payload.apiKey !== undefined ? payload.apiKey : curState.geminiApiKey;
-    return listGeminiModels(apiKey, { forceRefresh: Boolean(payload.forceRefresh) });
+    const provider = String((payload && payload.provider) || 'gemini');
+    const savedKey = (curState.aiConfig && curState.aiConfig.keys && curState.aiConfig.keys[provider]) || (provider === 'gemini' ? curState.geminiApiKey : '');
+    const apiKey = payload.apiKey !== undefined ? payload.apiKey : savedKey;
+    return listProviderModels(provider, apiKey, { forceRefresh: Boolean(payload.forceRefresh) });
   });
 
   ipcMain.handle('docMaker:ai', async (_e, req = {}) => {
@@ -2192,6 +2195,7 @@ function registerIpcHandlers() {
     const apiKey = req.apiKey !== undefined ? req.apiKey : curState.geminiApiKey;
     const model = req.model || curState.geminiModel || 'auto';
     return generateAiDraft({
+      aiConfig: req.aiConfig || curState.aiConfig,
       apiKey,
       model,
       docType: req.docType,
@@ -2811,8 +2815,10 @@ function registerIpcHandlers() {
 
   ipcMain.handle('noticeMaker:listModels', async (_e, payload = {}) => {
     const curState = store.getNoticeMakerState();
-    const apiKey = payload.apiKey !== undefined ? payload.apiKey : curState.geminiApiKey;
-    return listGeminiModels(apiKey, { forceRefresh: Boolean(payload.forceRefresh) });
+    const provider = String((payload && payload.provider) || 'gemini');
+    const savedKey = (curState.aiConfig && curState.aiConfig.keys && curState.aiConfig.keys[provider]) || (provider === 'gemini' ? curState.geminiApiKey : '');
+    const apiKey = payload.apiKey !== undefined ? payload.apiKey : savedKey;
+    return listProviderModels(provider, apiKey, { forceRefresh: Boolean(payload.forceRefresh) });
   });
 
   ipcMain.handle('noticeMaker:ai', async (_e, req = {}) => {
@@ -2820,6 +2826,7 @@ function registerIpcHandlers() {
     const apiKey = req.apiKey !== undefined ? req.apiKey : curState.geminiApiKey;
     const model = req.model || curState.geminiModel || 'auto';
     return generateNoticeAiDraft({
+      aiConfig: req.aiConfig || curState.aiConfig,
       apiKey,
       model,
       noticeType: req.noticeType || 'general',
@@ -2920,8 +2927,10 @@ function registerIpcHandlers() {
 
   ipcMain.handle('neisAuto:listModels', async (_e, payload = {}) => {
     const cur = store.getNeisAutoState();
-    const apiKey = payload.apiKey !== undefined ? payload.apiKey : cur.geminiApiKey;
-    return listGeminiModels(apiKey, { forceRefresh: Boolean(payload.forceRefresh) });
+    const provider = String((payload && payload.provider) || 'gemini');
+    const savedKey = (cur.aiConfig && cur.aiConfig.keys && cur.aiConfig.keys[provider]) || (provider === 'gemini' ? cur.geminiApiKey : '');
+    const apiKey = payload.apiKey !== undefined ? payload.apiKey : savedKey;
+    return listProviderModels(provider, apiKey, { forceRefresh: Boolean(payload.forceRefresh) });
   });
 
   ipcMain.handle('neisAuto:ai', async (_e, req = {}) => {
@@ -2929,6 +2938,7 @@ function registerIpcHandlers() {
     const apiKey = req.apiKey !== undefined ? req.apiKey : cur.geminiApiKey;
     const model = req.model || cur.geminiModel || 'auto';
     return generateNeisEntryAi({
+      aiConfig: req.aiConfig || cur.aiConfig,
       apiKey,
       model,
       action: req.action || 'generate',

@@ -296,7 +296,9 @@
     $('drawerSchoolTag').textContent = school;
     $('savedCountBadge').textContent = String((persisted.savedTemplates || []).length);
 
-    const hasKey = Boolean((persisted.geminiApiKey || '').trim());
+    const hasKey = window.GyomuAiUi
+      ? window.GyomuAiUi.hasAnyKey(persisted)
+      : Boolean((persisted.geminiApiKey || '').trim());
     const dot = $('aiStatusDot');
     if (dot) dot.classList.toggle('on', hasKey);
 
@@ -309,9 +311,10 @@
     const bannerText = $('chatApiBannerText');
     const bannerBtn = $('btnChatOpenAi');
     if (bannerText) {
+      const names = window.GyomuAiUi ? window.GyomuAiUi.getConnectedNames(persisted) : ['Gemini'];
       bannerText.textContent = hasKey
-        ? `✨ Gemini AI(${persisted.geminiModel === 'auto' ? '최신 자동' : persisted.geminiModel}) 연결됨 — 자유 수정 & 다국어 요약 가능`
-        : '⚡ 기본 빠른 수정은 키 없이 즉시 동작 · 자유 대화 AI·다국어 요약은 Gemini API 연결';
+        ? `✨ 멀티 AI(${names.join(' · ')}) 연결됨 — 자유 수정 & 다국어 요약 · 할당량 자동 전환`
+        : '⚡ 기본 빠른 수정은 키 없이 즉시 동작 · 자유 대화 AI·다국어 요약은 Gemini·Groq·OpenRouter·DeepSeek 연결';
     }
     if (bannerBtn) bannerBtn.textContent = hasKey ? '⚙ AI 설정' : '🔑 API 키';
 
@@ -1104,7 +1107,8 @@
       return `회신서 제출 마감일을 '${d.slipDeadline}'(으)로 변경했습니다!`;
     }
 
-    if (/따뜻|친근|부드럽/.test(t) && !(persisted.geminiApiKey || '').trim()) {
+    const hasAnyKeyNow = window.GyomuAiUi ? window.GyomuAiUi.hasAnyKey(persisted) : Boolean((persisted.geminiApiKey || '').trim());
+    if (/따뜻|친근|부드럽/.test(t) && !hasAnyKeyNow) {
       if (!d.greeting) d.greeting = getRecommendedGreeting().text;
       if (d.body) d.body = formatNoticeBodyOffline(d.body);
       if (!d.closing) d.closing = '가정에 늘 건강과 따뜻한 웃음이 가득하시기를 기원하며, 자녀의 행복한 성장을 위해 학교도 최선을 다하겠습니다.';
@@ -1124,7 +1128,9 @@
 
     appendChatBubble('user', cmd);
 
-    const hasKey = Boolean((persisted.geminiApiKey || '').trim());
+    const hasKey = window.GyomuAiUi
+      ? window.GyomuAiUi.hasAnyKey(persisted)
+      : Boolean((persisted.geminiApiKey || '').trim());
     const wantsTranslate = /다국어|다문화|영어|중국어|베트남어|번역/.test(cmd);
 
     // API 키가 없을 때는 오프라인 빠른 수정 시도
@@ -1503,7 +1509,8 @@
       const d = forms[activeType];
       const btn = $('btnGenerateDraft');
 
-      if ((persisted.geminiApiKey || '').trim() && (activeType === 'general' || activeType === 'consent' || activeType === 'survey')) {
+      const hasAnyAi = window.GyomuAiUi ? window.GyomuAiUi.hasAnyKey(persisted) : Boolean((persisted.geminiApiKey || '').trim());
+      if (hasAnyAi && (activeType === 'general' || activeType === 'consent' || activeType === 'survey')) {
         const seedPrompt = `제목: ${d.title}\n수신: ${d.target}\n도입: ${d.intro}\n메모/본문:\n${d.body}`;
         if (!d.title && !d.body) {
           showToast('제목이나 메모를 먼저 입력하거나 [🪄 예시] 버튼을 눌러 보세요.', 'warn');
@@ -1745,41 +1752,19 @@
       }
     };
 
-    const openAiModal = () => {
-      $('aiApiKeyInput').value = persisted.geminiApiKey || '';
-      populateModelSelect([], persisted.geminiModel || 'auto');
-      $('aiModal').classList.remove('hidden');
-      if ((persisted.geminiApiKey || '').trim()) {
-        refreshLiveModels(persisted.geminiApiKey, false);
-      }
-    };
-
-    $('btnOpenAiSettings').addEventListener('click', openAiModal);
-    $('btnChatOpenAi').addEventListener('click', openAiModal);
-    $('btnFetchModels').addEventListener('click', async () => {
-      const res = await refreshLiveModels(null, true);
-      if (res && res.ok) {
-        showToast(`최신 Gemini 모델 ${res.models.length}개를 불러왔습니다!`, 'success');
-      } else {
-        showToast((res && res.error) || 'API 키를 확인해 주세요.', 'error');
-      }
-    });
-
-    $('btnSaveAiSettings').addEventListener('click', async () => {
-      const key = $('aiApiKeyInput').value.trim();
-      let selectedModel = $('aiModelSelect').value || 'auto';
-      if (key) {
-        const live = await refreshLiveModels(key, true);
-        if (live && live.ok && live.recommended && selectedModel !== 'auto' && !live.models.some((m) => m.id === selectedModel)) {
-          selectedModel = 'auto';
-        }
-      }
-      const res = await api.saveState({ geminiApiKey: key, geminiModel: selectedModel });
-      if (res && res.state) persisted = res.state;
-      renderHeaderStatus();
-      $('aiModal').classList.add('hidden');
-      showToast(key ? 'Gemini API 설정을 저장했습니다! (공문 메이커와 공유됨)' : '오프라인 모드로 설정했습니다.', 'success');
-    });
+    // 멀티 AI 설정 모달 (Gemini · Groq · OpenRouter · DeepSeek · OpenAI · 모든 메이커 자동 공유)
+    if (window.GyomuAiUi) {
+      window.GyomuAiUi.bindModal({
+        api,
+        getPersisted: () => persisted,
+        setPersisted: (nextState) => { persisted = nextState; },
+        onSaved: () => { renderHeaderStatus(); },
+        showToast,
+        modalId: 'aiModal',
+        openButtonIds: ['btnOpenAiSettings', 'btnChatOpenAi'],
+        studioLabel: '가정통신문 메이커',
+      });
+    }
   }
 
   async function init() {

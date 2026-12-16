@@ -351,193 +351,51 @@ function buildAiPrompt({ docType, prompt, profile, currentData, mode }) {
   ].filter(Boolean).join('\n');
 }
 
+const {
+  listProviderModels,
+  listGeminiModels,
+  callAiWithFallback,
+  extractJsonObject: extractJsonObjectShared,
+} = require('./aiClient');
+
 function extractJsonObject(text) {
-  const cleaned = String(text || '').replace(/```json\s*/gi, '').replace(/```/g, '').trim();
-  try {
-    return JSON.parse(cleaned);
-  } catch {
-    const start = cleaned.indexOf('{');
-    const end = cleaned.lastIndexOf('}');
-    if (start !== -1 && end > start) {
-      return JSON.parse(cleaned.slice(start, end + 1));
-    }
-    throw new Error('AI 응답을 JSON으로 해석하지 못했습니다.');
-  }
+  return extractJsonObjectShared(text);
 }
 
-// ==================== Gemini API 최신 모델 자동 조회 & 공문 초안/대화 수정 ====================
-const modelCache = { keyHash: '', fetchedAt: 0, models: [] };
-
-function parseGeminiVersionScore(id) {
-  const m = String(id || '').match(/gemini-(\d+)(?:\.(\d+))?/i);
-  const major = m ? parseInt(m[1], 10) : 0;
-  const minor = m && m[2] ? parseInt(m[2], 10) : 0;
-  const isFlash = /flash/i.test(id) && !/lite/i.test(id);
-  const isFlashLite = /flash-lite|lite/i.test(id);
-  const isPro = /pro/i.test(id);
-  const isPreview = /preview|exp/i.test(id);
-  const isLatestAlias = /-latest$/i.test(id);
-  let score = major * 10000 + minor * 1000;
-  if (isFlash) score += 300;
-  else if (isPro) score += 200;
-  else if (isFlashLite) score += 120;
-  if (isLatestAlias) score += 50;
-  if (isPreview) score -= 40;
-  return score;
-}
-
-async function listGeminiModels(apiKey, { forceRefresh = false } = {}) {
-  const key = String(apiKey || '').trim();
-  if (!key) return { ok: false, error: 'Gemini API 키를 먼저 입력해 주세요.', models: [] };
-
-  const keyHash = `${key.slice(0, 6)}:${key.length}`;
-  if (!forceRefresh && modelCache.keyHash === keyHash && Date.now() - modelCache.fetchedAt < 10 * 60 * 1000 && modelCache.models.length > 0) {
-    return { ok: true, models: modelCache.models, recommended: modelCache.models[0].id };
-  }
-
-  try {
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}&pageSize=100`;
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 12000);
-    const resp = await fetch(endpoint, { signal: controller.signal });
-    clearTimeout(timer);
-
-    const json = await resp.json().catch(() => ({}));
-    if (!resp.ok) {
-      const msg = (json && json.error && json.error.message) || `HTTP ${resp.status}`;
-      return { ok: false, error: `API 키 확인 필요 (${msg})`, models: [] };
-    }
-
-    const rawList = Array.isArray(json.models) ? json.models : [];
-    const filtered = rawList
-      .filter((m) => {
-        const id = String(m.name || '').replace(/^models\//, '');
-        const methods = Array.isArray(m.supportedGenerationMethods) ? m.supportedGenerationMethods : [];
-        if (!methods.includes('generateContent')) return false;
-        if (!/^gemini-/i.test(id)) return false;
-        if (/embedding|imagen|veo|tts|audio|live|robotics|computer-use|image-generation|gemma|aqa|bisheng/i.test(id)) return false;
-        return true;
-      })
-      .map((m) => {
-        const id = String(m.name || '').replace(/^models\//, '');
-        return {
-          id,
-          displayName: m.displayName || id,
-          score: parseGeminiVersionScore(id),
-        };
-      })
-      .sort((a, b) => b.score - a.score || b.id.localeCompare(a.id));
-
-    const unique = [];
-    const seen = new Set();
-    for (const item of filtered) {
-      if (seen.has(item.id)) continue;
-      seen.add(item.id);
-      unique.push({ id: item.id, displayName: item.displayName });
-      if (unique.length >= 12) break;
-    }
-
-    if (unique.length === 0) {
-      return { ok: false, error: '사용 가능한 Gemini 텍스트 모델을 찾지 못했습니다.', models: [] };
-    }
-
-    modelCache.keyHash = keyHash;
-    modelCache.fetchedAt = Date.now();
-    modelCache.models = unique;
-    return { ok: true, models: unique, recommended: unique[0].id };
-  } catch (err) {
-    return {
-      ok: false,
-      error: err && err.name === 'AbortError' ? '모델 목록 조회 시간 초과(12초)' : `네트워크 오류: ${err.message}`,
-      models: [],
-    };
-  }
-}
-
-async function generateAiDraft({ apiKey, model = 'auto', docType = 'internal', prompt = '', profile = {}, currentData = {}, mode = 'draft' }) {
-  const key = String(apiKey || '').trim();
-  if (!key) {
-    return { ok: false, error: 'Gemini API 키가 비어 있습니다. 좌측 하단 [✨ AI]에서 무료 Gemini API 키를 입력해 주세요.' };
-  }
+async function generateAiDraft({ aiConfig = null, apiKey = '', model = 'auto', docType = 'internal', prompt = '', profile = {}, currentData = {}, mode = 'draft' }) {
   if (!String(prompt || '').trim()) {
     return { ok: false, error: '작성할 내용 메모를 먼저 입력해 주세요.' };
   }
 
   const fullPrompt = buildAiPrompt({ docType, prompt, profile, currentData, mode });
-  let modelsToTry = [];
-  if (!model || model === 'auto') {
-    const live = await listGeminiModels(key);
-    if (live.ok && live.models.length > 0) {
-      modelsToTry = live.models.slice(0, 3).map((m) => m.id);
-    }
-    modelsToTry.push('gemini-2.5-flash', 'gemini-2.0-flash');
-  } else {
-    modelsToTry = [model, 'gemini-2.5-flash', 'gemini-2.0-flash'];
-  }
-  modelsToTry = modelsToTry.filter((v, i, a) => v && a.indexOf(v) === i);
+  const expectJson = mode === 'draft' || mode === 'chat';
+  const res = await callAiWithFallback({
+    aiConfig,
+    apiKey,
+    model,
+    prompt: fullPrompt,
+    temperature: mode === 'polish' || mode === 'chat' ? 0.25 : 0.45,
+    expectJson,
+    timeoutMs: 28000,
+  });
 
-  let lastErr = 'AI 호출에 실패했습니다.';
-  for (const mdl of modelsToTry) {
-    try {
-      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(mdl)}:generateContent?key=${encodeURIComponent(key)}`;
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 25000);
+  if (!res.ok) return { ok: false, error: res.error };
 
-      const resp = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ role: 'user', parts: [{ text: fullPrompt }] }],
-          generationConfig: {
-            temperature: mode === 'polish' || mode === 'chat' ? 0.25 : 0.45,
-            ...(mode === 'draft' || mode === 'chat' ? { responseMimeType: 'application/json' } : {}),
-          },
-        }),
-        signal: controller.signal,
-      });
-      clearTimeout(timer);
-
-      const json = await resp.json().catch(() => ({}));
-      if (!resp.ok) {
-        const msg = (json && json.error && json.error.message) || `HTTP ${resp.status}`;
-        lastErr = `Gemini API 오류 (${mdl}): ${msg}`;
-        if (resp.status === 400 || resp.status === 401 || resp.status === 403) {
-          return { ok: false, error: `API 키를 확인해 주세요 (${msg})` };
-        }
-        continue;
-      }
-
-      const outText = json
-        && json.candidates
-        && json.candidates[0]
-        && json.candidates[0].content
-        && Array.isArray(json.candidates[0].content.parts)
-        ? json.candidates[0].content.parts.map((p) => p.text || '').join('\n').trim()
-        : '';
-
-      if (!outText) {
-        lastErr = 'AI가 빈 응답을 반환했습니다.';
-        continue;
-      }
-
-      if (mode === 'polish') {
-        return { ok: true, model: mdl, text: outText };
-      }
-
-      const parsed = extractJsonObject(outText);
-      return { ok: true, model: mdl, data: parsed };
-    } catch (err) {
-      lastErr = err && err.name === 'AbortError'
-        ? 'AI 응답 시간이 초과되었습니다(25초). 네트워크 상태를 확인해 주세요.'
-        : `네트워크 오류: ${err.message}`;
-    }
+  if (mode === 'polish') {
+    return { ok: true, model: res.model, provider: res.provider, switchedFrom: res.switchedFrom, text: res.text };
   }
 
-  return { ok: false, error: lastErr };
+  try {
+    const parsed = extractJsonObject(res.text);
+    return { ok: true, model: res.model, provider: res.provider, switchedFrom: res.switchedFrom, data: parsed };
+  } catch (err) {
+    return { ok: false, error: `AI(${res.model}) JSON 해석 실패: ${err.message}` };
+  }
 }
 
 module.exports = {
   buildDocxBuffer,
+  listProviderModels,
   listGeminiModels,
   generateAiDraft,
   createZipBuffer,

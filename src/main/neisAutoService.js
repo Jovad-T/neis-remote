@@ -395,87 +395,49 @@ function buildNeisAiPrompt({ action = 'generate', mode = 'setuk', subArea = 'aut
   ].filter(Boolean).join('\n');
 }
 
-async function generateNeisEntryAi({ apiKey, model = 'auto', action = 'generate', mode = 'setuk', subArea = 'auto', subject = '', maxBytes = 1500, student = {}, extraInstruction = '', nugaLogs = [] }) {
-  const key = String(apiKey || '').trim();
-  if (!key) {
-    return { ok: false, error: 'Gemini API 키가 비어 있습니다. 좌측 하단 [✨ AI]에서 API 키를 입력해 주세요.' };
-  }
-
+async function generateNeisEntryAi({ aiConfig = null, apiKey = '', model = 'auto', action = 'generate', mode = 'setuk', subArea = 'auto', subject = '', maxBytes = 1500, student = {}, extraInstruction = '', nugaLogs = [] }) {
+  const { callAiWithFallback, stripThinkingTags } = require('./aiClient');
   const fullPrompt = buildNeisAiPrompt({ action, mode, subArea, subject, maxBytes, student, extraInstruction, nugaLogs });
-  let modelsToTry = [];
-  if (!model || model === 'auto') {
-    const live = await listGeminiModels(key);
-    if (live.ok && live.models.length > 0) {
-      modelsToTry = live.models.slice(0, 3).map((m) => m.id);
-    }
-    modelsToTry.push('gemini-2.5-flash', 'gemini-2.0-flash');
-  } else {
-    modelsToTry = [model, 'gemini-2.5-flash', 'gemini-2.0-flash'];
-  }
-  modelsToTry = modelsToTry.filter((v, i, a) => v && a.indexOf(v) === i);
+  const res = await callAiWithFallback({
+    aiConfig,
+    apiKey,
+    model,
+    prompt: fullPrompt,
+    temperature: action === 'generate' ? 0.55 : 0.25,
+    expectJson: true,
+    timeoutMs: 28000,
+  });
 
-  let lastErr = 'AI 호출에 실패했습니다.';
-  for (const mdl of modelsToTry) {
-    try {
-      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(mdl)}:generateContent?key=${encodeURIComponent(key)}`;
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 25000);
+  if (!res.ok) return { ok: false, error: res.error };
 
-      const resp = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ role: 'user', parts: [{ text: fullPrompt }] }],
-          generationConfig: {
-            temperature: action === 'generate' ? 0.55 : 0.25,
-            responseMimeType: 'application/json',
-          },
-        }),
-        signal: controller.signal,
-      });
-      clearTimeout(timer);
-
-      const json = await resp.json().catch(() => ({}));
-      if (!resp.ok) {
-        const msg = (json && json.error && json.error.message) || `HTTP ${resp.status}`;
-        lastErr = `Gemini API 오류 (${mdl}): ${msg}`;
-        if (resp.status === 400 || resp.status === 401 || resp.status === 403) {
-          return { ok: false, error: `API 키를 확인해 주세요 (${msg})` };
-        }
-        continue;
-      }
-
-      const outText = json
-        && json.candidates
-        && json.candidates[0]
-        && json.candidates[0].content
-        && Array.isArray(json.candidates[0].content.parts)
-        ? json.candidates[0].content.parts.map((p) => p.text || '').join('\n').trim()
-        : '';
-
-      if (!outText) {
-        lastErr = 'AI가 빈 응답을 반환했습니다.';
-        continue;
-      }
-
-      const parsed = extractJsonObject(outText);
-      const finalText = String((parsed && parsed.text) || '').trim();
-      if (!finalText) {
-        lastErr = 'AI 응답에서 생성된 문구를 찾지 못했습니다.';
-        continue;
-      }
-      const findings = Array.isArray(parsed && parsed.findings)
-        ? parsed.findings.map((f) => String(f || '').trim()).filter(Boolean)
-        : [];
-      return { ok: true, model: mdl, text: finalText, bytes: calcNeisBytes(finalText), findings };
-    } catch (err) {
-      lastErr = err && err.name === 'AbortError'
-        ? 'AI 응답 시간 초과(25초). 네트워크 상태를 확인해 주세요.'
-        : `네트워크 오류: ${err.message}`;
+  let finalText = '';
+  let findings = [];
+  try {
+    const parsed = extractJsonObject(res.text);
+    finalText = String((parsed && parsed.text) || '').trim();
+    findings = Array.isArray(parsed && parsed.findings)
+      ? parsed.findings.map((f) => String(f || '').trim()).filter(Boolean)
+      : [];
+  } catch {
+    // 일부 무료 모델이 JSON 감싸기 없이 순수 한국어 문장만 반환한 경우 자연스럽게 폴백 수용
+    const plain = stripThinkingTags(res.text).replace(/^```[a-zA-Z]*\n?/, '').replace(/\n?```$/, '').trim();
+    if (plain && !plain.startsWith('{') && /[가-힣]/.test(plain)) {
+      finalText = plain;
     }
   }
 
-  return { ok: false, error: lastErr };
+  if (!finalText) {
+    return { ok: false, error: `AI(${res.model}) 응답에서 생성된 문구를 찾지 못했습니다.` };
+  }
+  return {
+    ok: true,
+    model: res.model,
+    provider: res.provider,
+    switchedFrom: res.switchedFrom || '',
+    text: finalText,
+    bytes: calcNeisBytes(finalText),
+    findings,
+  };
 }
 
 module.exports = {

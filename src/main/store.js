@@ -4,6 +4,7 @@ const { DEFAULT_CONFIG } = require('../data/defaults');
 const { DEFAULT_DOC_MAKER_STATE } = require('../data/docMakerDefaults');
 const { DEFAULT_NOTICE_MAKER_STATE, DEFAULT_SCHOOL_TEMPLATE } = require('../data/noticeMakerDefaults');
 const { DEFAULT_NEIS_AUTO_STATE } = require('../data/neisAutoDefaults');
+const { normalizeAiConfig } = require('./aiClient');
 
 function deepClone(obj) {
   return JSON.parse(JSON.stringify(obj));
@@ -315,18 +316,46 @@ class ConfigStore {
     if (!this.config.docMaker) {
       this.config.docMaker = deepClone(DEFAULT_DOC_MAKER_STATE);
     }
+    const aiConfig = normalizeAiConfig(
+      this.config.docMaker.aiConfig,
+      this.config.docMaker.geminiApiKey || '',
+      this.config.docMaker.geminiModel || 'auto',
+    );
+    this.config.docMaker.aiConfig = aiConfig;
+    this.config.docMaker.geminiApiKey = aiConfig.keys.gemini || '';
+    this.config.docMaker.geminiModel = aiConfig.models.gemini || 'auto';
     return this.config.docMaker;
   }
 
   updateDocMakerState(patch) {
     const cur = this.getDocMakerState();
+    const p = patch || {};
+    const curAi = normalizeAiConfig(cur.aiConfig, cur.geminiApiKey, cur.geminiModel);
+    let nextAi = curAi;
+    if (p.aiConfig && typeof p.aiConfig === 'object') {
+      nextAi = normalizeAiConfig({
+        primaryProvider: p.aiConfig.primaryProvider !== undefined ? p.aiConfig.primaryProvider : curAi.primaryProvider,
+        autoFallback: p.aiConfig.autoFallback !== undefined ? p.aiConfig.autoFallback : curAi.autoFallback,
+        keys: Object.assign({}, curAi.keys, p.aiConfig.keys || {}),
+        models: Object.assign({}, curAi.models, p.aiConfig.models || {}),
+      });
+    } else if (p.geminiApiKey !== undefined || p.geminiModel !== undefined) {
+      nextAi = normalizeAiConfig({
+        ...curAi,
+        keys: { ...curAi.keys, ...(p.geminiApiKey !== undefined ? { gemini: p.geminiApiKey } : {}) },
+        models: { ...curAi.models, ...(p.geminiModel !== undefined ? { gemini: p.geminiModel } : {}) },
+      });
+    }
     const next = {
       ...cur,
-      ...(patch || {}),
-      profile: Object.assign({}, cur.profile || DEFAULT_DOC_MAKER_STATE.profile, (patch && patch.profile) || {}),
+      ...p,
+      aiConfig: nextAi,
+      geminiApiKey: nextAi.keys.gemini || '',
+      geminiModel: nextAi.models.gemini || 'auto',
+      profile: Object.assign({}, cur.profile || DEFAULT_DOC_MAKER_STATE.profile, p.profile || {}),
     };
-    if (patch && Array.isArray(patch.savedTemplates)) next.savedTemplates = patch.savedTemplates;
-    if (patch && Array.isArray(patch.recentDocs)) next.recentDocs = patch.recentDocs.slice(0, 20);
+    if (Array.isArray(p.savedTemplates)) next.savedTemplates = p.savedTemplates;
+    if (Array.isArray(p.recentDocs)) next.recentDocs = p.recentDocs.slice(0, 20);
     this.config.docMaker = next;
     this.save();
     return this.config.docMaker;
@@ -341,6 +370,7 @@ class ConfigStore {
       ...this.config.noticeMaker,
       schoolTemplate: Object.assign({}, deepClone(DEFAULT_SCHOOL_TEMPLATE), this.config.noticeMaker.schoolTemplate || {}),
       profile: deepClone(shared.profile || DEFAULT_DOC_MAKER_STATE.profile),
+      aiConfig: deepClone(shared.aiConfig),
       geminiApiKey: shared.geminiApiKey || '',
       geminiModel: shared.geminiModel || 'auto',
     };
@@ -349,9 +379,10 @@ class ConfigStore {
   updateNoticeMakerState(patch) {
     const cur = this.config.noticeMaker || deepClone(DEFAULT_NOTICE_MAKER_STATE);
     const p = patch || {};
-    // 학교 프로필·Gemini 설정은 공문/품의 메이커와 양방향 공유
+    // 학교 프로필·멀티 AI 설정은 공문/품의·가정통신문·나이스자동입력기 전체 양방향 공유
     const sharedPatch = {};
     if (p.profile) sharedPatch.profile = p.profile;
+    if (p.aiConfig) sharedPatch.aiConfig = p.aiConfig;
     if (p.geminiApiKey !== undefined) sharedPatch.geminiApiKey = p.geminiApiKey;
     if (p.geminiModel !== undefined) sharedPatch.geminiModel = p.geminiModel;
     if (Object.keys(sharedPatch).length > 0) {
@@ -408,6 +439,7 @@ class ConfigStore {
       datasets: mergedDs,
       nugaArchive: mergedArchive,
       neisGroups: Object.assign({}, this.config.neisAuto.neisGroups || {}),
+      aiConfig: deepClone(shared.aiConfig),
       geminiApiKey: shared.geminiApiKey || '',
       geminiModel: shared.geminiModel || 'auto',
     };
@@ -417,6 +449,7 @@ class ConfigStore {
     const cur = this.config.neisAuto || deepClone(DEFAULT_NEIS_AUTO_STATE);
     const p = patch || {};
     const sharedPatch = {};
+    if (p.aiConfig) sharedPatch.aiConfig = p.aiConfig;
     if (p.geminiApiKey !== undefined) sharedPatch.geminiApiKey = p.geminiApiKey;
     if (p.geminiModel !== undefined) sharedPatch.geminiModel = p.geminiModel;
     if (Object.keys(sharedPatch).length > 0) {

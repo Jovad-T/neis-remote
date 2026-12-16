@@ -6,7 +6,7 @@
   "scripts": {
     "start": "electron .",
     "dev": "electron . --dev",
-    "build:win": "npx --yes electron-builder --win nsis portable"
+    "build:win": "npx --yes electron-builder --win nsis"
   },
   "dependencies": {},
   "devDependencies": {
@@ -30,12 +30,6 @@
       "target": [
         {
           "target": "nsis",
-          "arch": [
-            "x64"
-          ]
-        },
-        {
-          "target": "portable",
           "arch": [
             "x64"
           ]
