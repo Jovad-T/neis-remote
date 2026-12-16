@@ -114,9 +114,12 @@ let windowMode = 'expanded'; // 'expanded' | 'mini' | 'fold'
 let lastNonFoldMode = 'mini';
 let isModalOpen = false;
 let powerBarOpen = false;
+let downloadBarOpen = false;
 let measuredToolbarHeight = null;
 let activeTabId = null; // null = 온보딩/홈 화면
 const tabs = new Map(); // tabId -> { id, key, title, url, isService, view, canGoBack, canGoForward, isLoading }
+const recentDownloads = []; // 최근 다운로드 목록 (최대 20건, 최신순)
+const hookedDownloadSessions = new WeakSet();
 
 const keepAliveStatus = {
   enabled: true,
@@ -277,6 +280,115 @@ function getSubBarHeight() {
   return activeTabId ? 38 : 0;
 }
 
+function getDownloadBarHeight() {
+  return (downloadBarOpen && !isModalOpen && windowMode === 'expanded' && recentDownloads.length > 0) ? 44 : 0;
+}
+
+function getUniqueDownloadPath(downloadsDir, rawFilename) {
+  const cleaned = String(rawFilename || 'downloaded_file')
+    .replace(/[\\/:*?"<>|]+/g, '_')
+    .trim() || 'downloaded_file';
+  const ext = path.extname(cleaned);
+  const base = ext ? cleaned.slice(0, -ext.length) : cleaned;
+  let candidate = path.join(downloadsDir, cleaned);
+  let idx = 1;
+  while (fs.existsSync(candidate) && idx < 200) {
+    candidate = path.join(downloadsDir, `${base} (${idx})${ext}`);
+    idx++;
+  }
+  return candidate;
+}
+
+function recordCompletedDownload(filePath) {
+  if (!filePath) return;
+  let size = 0;
+  try {
+    size = fs.statSync(filePath).size || 0;
+  } catch {
+    // ignore
+  }
+  const entry = {
+    id: `dl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    fileName: path.basename(filePath),
+    filePath,
+    receivedBytes: size,
+    totalBytes: size,
+    percent: 100,
+    state: 'completed',
+    startedAt: Date.now(),
+    completedAt: Date.now(),
+  };
+  recentDownloads.unshift(entry);
+  if (recentDownloads.length > 20) recentDownloads.length = 20;
+  downloadBarOpen = true;
+  layoutActiveView();
+  broadcastState(true);
+}
+
+function attachDownloadListenerToSession(ses) {
+  if (!ses || hookedDownloadSessions.has(ses)) return;
+  hookedDownloadSessions.add(ses);
+
+  ses.on('will-download', (_event, item) => {
+    const downloadsDir = app.getPath('downloads');
+    const rawName = item.getFilename() || 'downloaded_file';
+    const savePath = getUniqueDownloadPath(downloadsDir, rawName);
+    item.setSavePath(savePath);
+
+    const entry = {
+      id: `dl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      fileName: path.basename(savePath),
+      filePath: savePath,
+      receivedBytes: 0,
+      totalBytes: Number(item.getTotalBytes()) || 0,
+      percent: 0,
+      state: 'progressing',
+      startedAt: Date.now(),
+      completedAt: null,
+    };
+    recentDownloads.unshift(entry);
+    if (recentDownloads.length > 20) recentDownloads.length = 20;
+    downloadBarOpen = true;
+    layoutActiveView();
+    broadcastState(true);
+
+    let lastBroadcast = 0;
+    item.on('updated', (_e, state) => {
+      entry.receivedBytes = Number(item.getReceivedBytes()) || 0;
+      entry.totalBytes = Number(item.getTotalBytes()) || entry.totalBytes;
+      entry.percent = entry.totalBytes > 0
+        ? Math.min(100, Math.round((entry.receivedBytes / entry.totalBytes) * 100))
+        : 0;
+      entry.state = state === 'interrupted' ? 'failed' : 'progressing';
+      const now = Date.now();
+      if (now - lastBroadcast >= 150) {
+        lastBroadcast = now;
+        broadcastState(true);
+      }
+    });
+
+    item.once('done', (_e, state) => {
+      entry.receivedBytes = Number(item.getReceivedBytes()) || entry.receivedBytes;
+      entry.totalBytes = Number(item.getTotalBytes()) || entry.receivedBytes;
+      entry.completedAt = Date.now();
+      if (state === 'completed') {
+        entry.state = 'completed';
+        entry.percent = 100;
+        downloadBarOpen = true;
+        layoutActiveView();
+        broadcastState(true);
+        sendToast(`📥 다운로드 완료: ${entry.fileName} (상단 바에서 파일/폴더 열기)`, 'success');
+      } else {
+        entry.state = state === 'cancelled' ? 'cancelled' : 'failed';
+        broadcastState(true);
+        if (state !== 'cancelled') {
+          sendToast(`다운로드 실패: ${entry.fileName}`, 'warn');
+        }
+      }
+    });
+  });
+}
+
 function sendToast(message, type = 'info') {
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('app:toast', { message, type, ts: Date.now() });
@@ -306,6 +418,8 @@ function sendStateNow() {
     config: store.getAll(),
     windowMode,
     powerBarOpen,
+    downloadBarOpen,
+    downloads: recentDownloads,
     activeTabId,
     tabs: getSerializedTabs(),
     keepAliveStatus,
@@ -336,7 +450,7 @@ function layoutActiveView() {
   if (!mainWindow || mainWindow.isDestroyed()) return;
 
   const bounds = mainWindow.getContentBounds();
-  const topOffset = getToolbarHeight() + getPowerBarHeight() + getSubBarHeight();
+  const topOffset = getToolbarHeight() + getPowerBarHeight() + getSubBarHeight() + getDownloadBarHeight();
 
   // 새 활성 탭을 먼저 표시해 탭 전환 시 흰 화면 깜빡임 제거
   if (windowMode === 'expanded' && !isModalOpen && activeTabId && tabs.has(activeTabId)) {
@@ -1039,6 +1153,7 @@ async function downloadAppUpdate() {
     updateInfo.downloading = false;
     updateInfo.downloadPercent = 100;
     updateInfo.downloadedPath = destPath;
+    recordCompletedDownload(destPath);
     broadcastState(true);
 
     const openErr = await shell.openPath(destPath);
@@ -1663,6 +1778,8 @@ function registerIpcHandlers() {
     themes: THEMES,
     windowMode,
     powerBarOpen,
+    downloadBarOpen,
+    downloads: recentDownloads,
     activeTabId,
     tabs: getSerializedTabs(),
     keepAliveStatus,
@@ -1673,6 +1790,49 @@ function registerIpcHandlers() {
 
   ipcMain.handle('app:checkUpdate', async () => checkAppUpdate(true));
   ipcMain.handle('app:downloadUpdate', async () => downloadAppUpdate());
+
+  ipcMain.handle('downloads:setBarOpen', (_e, isOpen) => {
+    downloadBarOpen = Boolean(isOpen) && recentDownloads.length > 0;
+    layoutActiveView();
+    broadcastState(true);
+    return { ok: true, downloadBarOpen };
+  });
+
+  ipcMain.handle('downloads:openFile', async (_e, filePath) => {
+    const p = String(filePath || '').trim();
+    if (!p || !fs.existsSync(p)) {
+      sendToast('파일을 찾을 수 없습니다. 이동되었거나 삭제되었을 수 있습니다.', 'warn');
+      return { ok: false };
+    }
+    const errMsg = await shell.openPath(p);
+    if (errMsg) {
+      sendToast(`파일 열기 실패: ${errMsg}`, 'error');
+      return { ok: false, error: errMsg };
+    }
+    return { ok: true };
+  });
+
+  ipcMain.handle('downloads:showInFolder', (_e, filePath) => {
+    const p = String(filePath || '').trim();
+    if (p && fs.existsSync(p)) {
+      shell.showItemInFolder(p);
+      return { ok: true };
+    }
+    shell.openPath(app.getPath('downloads'));
+    return { ok: true };
+  });
+
+  ipcMain.handle('downloads:clear', () => {
+    for (let i = recentDownloads.length - 1; i >= 0; i--) {
+      if (recentDownloads[i].state !== 'progressing') {
+        recentDownloads.splice(i, 1);
+      }
+    }
+    if (recentDownloads.length === 0) downloadBarOpen = false;
+    layoutActiveView();
+    broadcastState(true);
+    return { ok: true };
+  });
 
   ipcMain.handle('config:update', (_e, patch) => {
     const prevTheme = store.getAll().theme;
@@ -2006,6 +2166,7 @@ function registerIpcHandlers() {
     try {
       const buf = buildDocxBuffer(payload);
       fs.writeFileSync(filePath, buf);
+      recordCompletedDownload(filePath);
       sendToast(`문서를 저장했습니다: ${path.basename(filePath)}`, 'success');
       return { ok: true, filePath };
     } catch (err) {
@@ -2434,6 +2595,7 @@ function registerIpcHandlers() {
         schoolTemplate: curState.schoolTemplate || null,
       });
       fs.writeFileSync(filePath, buf);
+      recordCompletedDownload(filePath);
       sendToast(`가정통신문을 저장했습니다: ${path.basename(filePath)}`, 'success');
       return { ok: true, filePath };
     } catch (err) {
@@ -2590,6 +2752,7 @@ function registerIpcHandlers() {
     try {
       const { buffer, replacedCount } = fillAttachedTemplateBuffer(tpl.attachedFilePath, payload);
       fs.writeFileSync(filePath, buffer);
+      recordCompletedDownload(filePath);
       sendToast(
         replacedCount > 0
           ? `학교 양식에 ${replacedCount}개 항목을 채워 저장했습니다: ${path.basename(filePath)}`
@@ -2622,6 +2785,7 @@ function registerIpcHandlers() {
         margins: { top: 0.4, bottom: 0.4, left: 0.4, right: 0.4 },
       });
       fs.writeFileSync(filePath, pdfBuf);
+      recordCompletedDownload(filePath);
       sendToast(`PDF로 저장했습니다: ${path.basename(filePath)}`, 'success');
       return { ok: true, filePath };
     } catch (err) {
@@ -2735,6 +2899,7 @@ function registerIpcHandlers() {
     try {
       const buf = buildCsvBuffer(payload.students || []);
       fs.writeFileSync(filePath, buf);
+      recordCompletedDownload(filePath);
       sendToast(`CSV 파일로 저장했습니다: ${path.basename(filePath)}`, 'success');
       return { ok: true, filePath };
     } catch (err) {
@@ -3462,6 +3627,7 @@ function registerIpcHandlers() {
     try {
       const buf = buildAuditReportCsvBuffer(payload.items || []);
       fs.writeFileSync(filePath, buf);
+      recordCompletedDownload(filePath);
       sendToast(`생기부 점검 리포트를 저장했습니다: ${path.basename(filePath)}`, 'success');
       return { ok: true, filePath };
     } catch (err) {
@@ -3567,6 +3733,8 @@ app.on('certificate-error', (event, _webContents, url, _error, _certificate, cal
 
 app.whenReady().then(() => {
   store = new ConfigStore(app.getPath('userData'));
+  attachDownloadListenerToSession(session.fromPartition(PARTITION));
+  attachDownloadListenerToSession(session.defaultSession);
   registerIpcHandlers();
   createTray();
   createMainWindow();

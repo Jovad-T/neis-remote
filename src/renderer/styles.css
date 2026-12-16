@@ -209,6 +209,196 @@ html, body {
   50% { box-shadow: 0 0 0 6px rgba(244, 63, 94, 0); }
 }
 
+/* 상단 툴바 다운로드 아이콘 & 배지 */
+.dl-toolbar-btn {
+  position: relative;
+}
+.dl-toolbar-btn.is-progressing {
+  border-color: #2563eb !important;
+  background: #eff6ff !important;
+}
+.dl-badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: #10b981;
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 900;
+  line-height: 16px;
+  text-align: center;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.25);
+}
+.dl-toolbar-btn.is-progressing .dl-badge {
+  background: #2563eb;
+}
+
+/* 웹뷰 상단 다운로드 진행/완료 알림 바 (고정 44px) */
+.download-bar {
+  height: 44px;
+  min-height: 44px;
+  background: linear-gradient(90deg, #ecfdf5, #eff6ff);
+  border-bottom: 1px solid #a7f3d0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 14px;
+  font-size: 12.5px;
+  color: #0f172a;
+}
+.download-bar.is-progressing {
+  background: linear-gradient(90deg, #eff6ff, #eef2ff);
+  border-bottom-color: #bfdbfe;
+}
+.download-bar.is-failed {
+  background: #fef2f2;
+  border-bottom-color: #fecaca;
+}
+.dl-bar-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+.dl-bar-icon { font-size: 15px; flex-shrink: 0; }
+.dl-bar-status { font-weight: 900; color: #065f46; white-space: nowrap; flex-shrink: 0; }
+.download-bar.is-progressing .dl-bar-status { color: #1d4ed8; }
+.download-bar.is-failed .dl-bar-status { color: #b91c1c; }
+.dl-bar-name {
+  font-weight: 800;
+  color: #0f172a;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dl-bar-meta {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #475569;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.dl-bar-progress {
+  width: 120px;
+  height: 7px;
+  border-radius: 999px;
+  background: #dbeafe;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+.dl-bar-progress-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #2563eb, #3b82f6);
+  transition: width 0.15s ease;
+}
+.dl-bar-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.dl-act-btn {
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #0f172a;
+  border-radius: 8px;
+  padding: 5px 10px;
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.dl-act-btn:hover { background: #f8fafc; border-color: #94a3b8; }
+.dl-act-btn.primary {
+  background: #10b981;
+  color: #ffffff;
+  border-color: #059669;
+}
+.dl-act-btn.primary:hover { background: #059669; }
+.dl-act-btn.subtle { background: transparent; border-color: #cbd5e1; color: #334155; }
+.dl-act-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.dl-close-btn {
+  border: none;
+  background: transparent;
+  color: #64748b;
+  font-size: 14px;
+  font-weight: 800;
+  cursor: pointer;
+  padding: 4px 6px;
+  border-radius: 6px;
+}
+.dl-close-btn:hover { background: rgba(15, 23, 42, 0.08); color: #0f172a; }
+
+/* 모달 내 다운로드 내역 탭 */
+.dl-history-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  height: 100%;
+}
+.dl-history-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.dl-history-head h3 { margin: 0 0 4px; font-size: 15px; }
+.dl-history-head-btns { display: flex; gap: 6px; align-items: center; }
+.dl-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+.dl-item-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  background: #ffffff;
+}
+.dl-item-info {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.dl-item-title {
+  font-size: 13px;
+  font-weight: 800;
+  color: #0f172a;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dl-item-sub {
+  font-size: 11.5px;
+  color: #64748b;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dl-item-btns {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
 /* ==========================================================================
    메인 앱 셸 & 상단 툴바
    ========================================================================== */

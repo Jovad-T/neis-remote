@@ -23,6 +23,10 @@ contextBridge.exposeInMainWorld('neisRemote', {
   refreshApp: (opts) => ipcRenderer.invoke('app:refresh', opts || {}),
   checkUpdate: () => ipcRenderer.invoke('app:checkUpdate'),
   downloadUpdate: () => ipcRenderer.invoke('app:downloadUpdate'),
+  setDownloadBarOpen: (isOpen) => ipcRenderer.invoke('downloads:setBarOpen', Boolean(isOpen)),
+  openDownloadedFile: (filePath) => ipcRenderer.invoke('downloads:openFile', filePath),
+  showDownloadedInFolder: (filePath) => ipcRenderer.invoke('downloads:showInFolder', filePath),
+  clearDownloads: () => ipcRenderer.invoke('downloads:clear'),
 
   onStateUpdate: (callback) => {
     const handler = (_event, state) => callback(state);

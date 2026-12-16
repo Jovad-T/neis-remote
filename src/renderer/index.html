@@ -43,6 +43,7 @@
         <button id="btnOpenEditor" class="util-btn" title="버튼·그룹 편집 및 메뉴 관리">≡</button>
         <button id="btnOpenHome" class="util-btn" title="홈 / 안내 화면">🏠</button>
         <button id="btnQuickReload" class="util-btn" title="화면·엔진 즉시 새로고침 (Shift+클릭: 앱 빠른 재시작)">🔄</button>
+        <button id="btnDownloads" class="util-btn dl-toolbar-btn" title="다운로드 목록 / 파일·폴더 열기">📥<span id="dlBadgeCount" class="dl-badge hidden">0</span></button>
         <button id="btnKeepAliveNow" class="util-btn keepalive-btn" title="로그인 유지 상태 (클릭 시 즉시 연장 시도)">
           <span class="ka-dot" id="toolbarKaDot"></span>
           <span class="ka-text" id="toolbarKaText">유지</span>
@@ -113,6 +114,25 @@
       <div class="sub-actions">
         <button id="btnScanMenus" class="sub-pill-btn" title="현재 나이스·K-에듀파인 화면에서 메뉴 읽어오기">🔍 메뉴 스캔</button>
         <button id="btnOpenExternal" class="sub-icon-btn" title="기본 브라우저에서 열기">↗</button>
+      </div>
+    </div>
+
+    <!-- 다운로드 진행 · 완료 알림 바 (웹뷰 위쪽에 고정되어 가려지지 않음) -->
+    <div id="downloadBar" class="download-bar hidden">
+      <div class="dl-bar-left">
+        <span id="dlBarIcon" class="dl-bar-icon">✅</span>
+        <strong id="dlBarStatus" class="dl-bar-status">다운로드 완료</strong>
+        <span id="dlBarFileName" class="dl-bar-name"></span>
+        <span id="dlBarMeta" class="dl-bar-meta"></span>
+        <div id="dlBarProgressWrap" class="dl-bar-progress hidden">
+          <div id="dlBarProgressFill" class="dl-bar-progress-fill"></div>
+        </div>
+      </div>
+      <div class="dl-bar-actions">
+        <button id="btnDlOpenFile" class="dl-act-btn primary">📄 파일 열기</button>
+        <button id="btnDlShowFolder" class="dl-act-btn">📁 폴더 열기</button>
+        <button id="btnDlOpenHistory" class="dl-act-btn subtle">📋 목록</button>
+        <button id="btnDlCloseBar" class="dl-close-btn" title="다운로드 알림 닫기">✕</button>
       </div>
     </div>
 
@@ -222,6 +242,7 @@
         <div class="modal-tabs">
           <button class="modal-tab active" data-tab="editor">🎨 버튼·그룹 편집</button>
           <button class="modal-tab" data-tab="menus">≡ 메뉴 스캔 관리</button>
+          <button class="modal-tab" data-tab="downloads">📥 다운로드 내역</button>
           <button class="modal-tab" data-tab="settings">⚙ 환경 설정</button>
         </div>
         <button id="btnCloseModal" class="modal-close-btn" title="닫기">✕</button>
@@ -385,6 +406,25 @@
 
           <div id="discoveredMenuList" class="discovered-menu-grid">
             <!-- 스캔된 메뉴 렌더링 -->
+          </div>
+        </div>
+
+        <!-- TAB 3-A: 다운로드 내역 -->
+        <div id="tabPanel-downloads" class="tab-panel">
+          <div class="dl-history-panel">
+            <div class="dl-history-head">
+              <div>
+                <h3>📥 다운로드 · 저장한 파일</h3>
+                <p class="muted-note">나이스·K-에듀파인 첨부파일과 문서/가정통신문/점검기 저장 파일이 자동으로 기록됩니다.</p>
+              </div>
+              <div class="dl-history-head-btns">
+                <button id="btnDlOpenDownloadsFolder" class="outline-btn">📁 다운로드 폴더 열기</button>
+                <button id="btnDlClearHistory" class="small-btn">🗑 완료 목록 비우기</button>
+              </div>
+            </div>
+            <div id="downloadHistoryList" class="dl-history-list">
+              <!-- 동적 렌더링 -->
+            </div>
           </div>
         </div>
 

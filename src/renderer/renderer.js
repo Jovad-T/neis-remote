@@ -7,6 +7,8 @@ const state = {
   themes: [],
   windowMode: 'expanded',
   powerBarOpen: false,
+  downloadBarOpen: false,
+  downloads: [],
   activeTabId: null,
   tabs: [],
   keepAliveStatus: null,
@@ -434,7 +436,141 @@ function switchModalTab(tabName) {
 
   if (tabName === 'editor') renderEditorPanel();
   if (tabName === 'menus') renderMenuManagerPanel();
+  if (tabName === 'downloads') renderDownloadHistoryPanel();
   if (tabName === 'settings') renderSettingsPanel();
+}
+
+function formatFileSize(bytes) {
+  const n = Number(bytes) || 0;
+  if (n <= 0) return '';
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function renderDownloadBarAndBadge() {
+  const list = Array.isArray(state.downloads) ? state.downloads : [];
+  const btn = $('btnDownloads');
+  const badge = $('dlBadgeCount');
+  const activeDl = list.find((d) => d.state === 'progressing');
+  const latest = activeDl || list[0] || null;
+
+  if (btn && badge) {
+    btn.classList.toggle('is-progressing', Boolean(activeDl));
+    if (activeDl) {
+      badge.textContent = `${activeDl.percent || 0}%`;
+      badge.classList.remove('hidden');
+      btn.title = `다운로드 중: ${activeDl.fileName} (${activeDl.percent || 0}%)`;
+    } else if (list.length > 0) {
+      badge.textContent = String(list.length);
+      badge.classList.remove('hidden');
+      btn.title = `최근 다운로드 ${list.length}건 (최신: ${list[0].fileName}) — 클릭해 바/목록 열기`;
+    } else {
+      badge.classList.add('hidden');
+      btn.title = '다운로드 목록 / 파일·폴더 열기';
+    }
+  }
+
+  const bar = $('downloadBar');
+  if (!bar) return;
+  const shouldShow = state.windowMode === 'expanded' && !state.modalOpen && state.downloadBarOpen && Boolean(latest);
+  bar.classList.toggle('hidden', !shouldShow);
+  if (!shouldShow || !latest) return;
+
+  const isProg = latest.state === 'progressing';
+  const isDone = latest.state === 'completed';
+  const isFail = !isProg && !isDone;
+  bar.classList.toggle('is-progressing', isProg);
+  bar.classList.toggle('is-failed', isFail);
+
+  $('dlBarIcon').textContent = isProg ? '📥' : (isDone ? '✅' : '⚠️');
+  $('dlBarStatus').textContent = isProg ? '다운로드 중' : (isDone ? '다운로드 완료' : '다운로드 실패');
+  $('dlBarFileName').textContent = latest.fileName || '';
+  $('dlBarFileName').title = latest.filePath || latest.fileName || '';
+
+  const sizeStr = formatFileSize(latest.totalBytes || latest.receivedBytes);
+  $('dlBarMeta').textContent = isProg
+    ? `${latest.percent || 0}%${sizeStr ? ` (${sizeStr})` : ''}`
+    : (sizeStr ? `(${sizeStr})` : '');
+
+  const progWrap = $('dlBarProgressWrap');
+  const progFill = $('dlBarProgressFill');
+  if (progWrap && progFill) {
+    progWrap.classList.toggle('hidden', !isProg);
+    progFill.style.width = `${Math.max(4, latest.percent || 0)}%`;
+  }
+
+  const openBtn = $('btnDlOpenFile');
+  const folderBtn = $('btnDlShowFolder');
+  if (openBtn) {
+    openBtn.disabled = !isDone;
+    openBtn.dataset.path = latest.filePath || '';
+  }
+  if (folderBtn) {
+    folderBtn.disabled = isFail;
+    folderBtn.dataset.path = latest.filePath || '';
+  }
+  const histBtn = $('btnDlOpenHistory');
+  if (histBtn) histBtn.textContent = `📋 목록 (${list.length})`;
+}
+
+function renderDownloadHistoryPanel() {
+  const wrap = $('downloadHistoryList');
+  if (!wrap) return;
+  const list = Array.isArray(state.downloads) ? state.downloads : [];
+  wrap.innerHTML = '';
+
+  if (list.length === 0) {
+    wrap.innerHTML = `<div class="editor-empty">
+      <p>아직 다운로드한 파일이 없습니다.</p>
+      <p class="muted">나이스·K-에듀파인에서 첨부파일을 내려받거나 공문/가정통신문/점검기 파일을 저장하면 여기에 자동으로 표시됩니다.</p>
+    </div>`;
+    return;
+  }
+
+  list.forEach((dl) => {
+    const card = document.createElement('div');
+    card.className = 'dl-item-card';
+
+    const icon = dl.state === 'progressing' ? '📥' : (dl.state === 'completed' ? '✅' : '⚠️');
+    const timeStr = dl.completedAt
+      ? new Date(dl.completedAt).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+      : '진행 중';
+    const sizeStr = formatFileSize(dl.totalBytes || dl.receivedBytes);
+    const meta = [dl.state === 'progressing' ? `${dl.percent || 0}%` : '완료', sizeStr, timeStr].filter(Boolean).join(' · ');
+
+    const info = document.createElement('div');
+    info.className = 'dl-item-info';
+    const titleEl = document.createElement('div');
+    titleEl.className = 'dl-item-title';
+    titleEl.textContent = `${icon} ${dl.fileName}`;
+    titleEl.title = dl.filePath || dl.fileName;
+    const subEl = document.createElement('div');
+    subEl.className = 'dl-item-sub';
+    subEl.textContent = `${meta}  |  ${dl.filePath || ''}`;
+    subEl.title = dl.filePath || '';
+    info.append(titleEl, subEl);
+
+    const btns = document.createElement('div');
+    btns.className = 'dl-item-btns';
+
+    const openBtn = document.createElement('button');
+    openBtn.type = 'button';
+    openBtn.className = 'dl-act-btn primary';
+    openBtn.textContent = '📄 파일 열기';
+    openBtn.disabled = dl.state !== 'completed';
+    openBtn.addEventListener('click', () => neisRemote.openDownloadedFile(dl.filePath));
+
+    const folderBtn = document.createElement('button');
+    folderBtn.type = 'button';
+    folderBtn.className = 'dl-act-btn';
+    folderBtn.textContent = '📁 폴더 열기';
+    folderBtn.addEventListener('click', () => neisRemote.showDownloadedInFolder(dl.filePath));
+
+    btns.append(openBtn, folderBtn);
+    card.append(info, btns);
+    wrap.appendChild(card);
+  });
 }
 
 /* --- TAB 1: 버튼·그룹 편집 --- */
@@ -853,6 +989,7 @@ function renderAll() {
   applyBodyAttributes();
   renderToolbar();
   renderSubBarAndContent();
+  renderDownloadBarAndBadge();
 
   // 웹 탭이 열려 홈 화면이 숨겨져 있을 때는 홈 DOM 재렌더 생략
   if (state.windowMode === 'expanded' && !state.activeTabId) {
@@ -862,6 +999,7 @@ function renderAll() {
   if (state.modalOpen) {
     if (state.modalTab === 'editor') renderEditorPanel();
     if (state.modalTab === 'menus') renderMenuManagerPanel();
+    if (state.modalTab === 'downloads') renderDownloadHistoryPanel();
     if (state.modalTab === 'settings') renderSettingsPanel();
   }
   if (state.config.toolbarLayout === 'two-row') {
@@ -923,6 +1061,25 @@ function bindEvents() {
   $('btnOpenEditor').addEventListener('click', () => openModal('editor'));
   $('btnOpenHome').addEventListener('click', () => neisRemote.openService('home'));
   $('btnQuickReload').addEventListener('click', (e) => neisRemote.refreshApp({ relaunch: Boolean(e.shiftKey) }));
+  $('btnDownloads').addEventListener('click', () => {
+    const list = Array.isArray(state.downloads) ? state.downloads : [];
+    if (list.length > 0 && !state.downloadBarOpen && state.windowMode === 'expanded') {
+      neisRemote.setDownloadBarOpen(true);
+    } else {
+      openModal('downloads');
+    }
+  });
+  $('btnDlOpenFile').addEventListener('click', (e) => {
+    const p = e.currentTarget.dataset.path;
+    if (p) neisRemote.openDownloadedFile(p);
+  });
+  $('btnDlShowFolder').addEventListener('click', (e) => {
+    neisRemote.showDownloadedInFolder(e.currentTarget.dataset.path || '');
+  });
+  $('btnDlOpenHistory').addEventListener('click', () => openModal('downloads'));
+  $('btnDlCloseBar').addEventListener('click', () => neisRemote.setDownloadBarOpen(false));
+  $('btnDlOpenDownloadsFolder').addEventListener('click', () => neisRemote.showDownloadedInFolder(''));
+  $('btnDlClearHistory').addEventListener('click', () => neisRemote.clearDownloads());
   $('btnKeepAliveNow').addEventListener('click', () => neisRemote.extendSessionNow());
   $('btnOpenSettings').addEventListener('click', () => openModal('settings'));
 
@@ -1173,6 +1330,8 @@ async function init() {
   state.themes = initial.themes || [];
   state.windowMode = initial.windowMode;
   state.powerBarOpen = Boolean(initial.powerBarOpen);
+  state.downloadBarOpen = Boolean(initial.downloadBarOpen);
+  state.downloads = initial.downloads || [];
   state.activeTabId = initial.activeTabId;
   state.tabs = initial.tabs || [];
   state.keepAliveStatus = initial.keepAliveStatus;
@@ -1190,6 +1349,8 @@ async function init() {
     state.config = next.config;
     state.windowMode = next.windowMode;
     state.powerBarOpen = Boolean(next.powerBarOpen);
+    if (next.downloadBarOpen !== undefined) state.downloadBarOpen = Boolean(next.downloadBarOpen);
+    if (Array.isArray(next.downloads)) state.downloads = next.downloads;
     state.activeTabId = next.activeTabId;
     state.tabs = next.tabs || [];
     state.keepAliveStatus = next.keepAliveStatus;
