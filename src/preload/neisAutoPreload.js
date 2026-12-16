@@ -8,6 +8,7 @@ contextBridge.exposeInMainWorld('neisAutoApi', {
   copyText: (text) => ipcRenderer.invoke('neisAuto:copyText', text),
   navigateMenu: (payload) => ipcRenderer.invoke('neisAuto:navigateMenu', payload),
   readRoster: (payload) => ipcRenderer.invoke('neisAuto:readRoster', payload),
+  switchGroup: (payload) => ipcRenderer.invoke('neisAuto:switchGroup', payload),
   readActivityDates: (payload) => ipcRenderer.invoke('neisAuto:readActivityDates', payload),
   selectActivityDate: (payload) => ipcRenderer.invoke('neisAuto:selectActivityDate', payload),
   clickSubTab: (payload) => ipcRenderer.invoke('neisAuto:clickSubTab', payload),

@@ -22,18 +22,6 @@
       <div class="rail-spacer"></div>
 
       <div class="rail-utils">
-        <button class="rail-util-btn" id="btnRailPaste" title="엑셀·구글시트 복사/붙여넣기로 명렬 일괄 불러오기">
-          <span>📋</span>
-          <small>붙여넣기</small>
-        </button>
-        <button class="rail-util-btn" id="btnRailImport" title="엑셀(.xlsx) 또는 CSV 파일 불러오기">
-          <span>📂</span>
-          <small>엑셀열기</small>
-        </button>
-        <button class="rail-util-btn" id="btnRailExport" title="현재 명렬·내용을 엑셀 호환 CSV로 백업 저장">
-          <span>💾</span>
-          <small>CSV저장</small>
-        </button>
         <button class="rail-util-btn" id="btnOpenAiSettings" title="Gemini AI 연결 설정 (공문/가정통신문 메이커와 자동 공유)">
           <span>✨</span>
           <small>AI</small>
@@ -66,6 +54,15 @@
           <button type="button" class="cs-tab active" data-sub="auto">🌱 자율·자치 <small id="subByteAuto">1,500B</small> <span class="cs-cnt" id="subCntAuto">0</span></button>
           <button type="button" class="cs-tab" data-sub="club">🎨 동아리 <small id="subByteClub">1,500B</small> <span class="cs-cnt" id="subCntClub">0</span></button>
           <button type="button" class="cs-tab" data-sub="career">🧭 진로 <small id="subByteCareer">2,100B</small> <span class="cs-cnt" id="subCntCareer">0</span></button>
+        </div>
+
+        <!-- 나이스 다중 부서(동아리) · 담당 반/과목(세특) 자동 연동 드롭다운 바 -->
+        <div class="neis-group-bar hidden" id="neisGroupBar">
+          <span class="ng-label" id="neisGroupLabel">🏷 부서명</span>
+          <select id="neisGroupSelect" class="na-select ng-select" title="나이스 부서/반 선택 — 변경 시 나이스 화면도 함께 전환·조회하고 부서/반별로 따로 저장합니다"></select>
+          <button type="button" class="na-btn na-btn-outline" id="btnSyncGroupNow" title="선택한 부서/반의 최신 명렬·입력 내용을 나이스에서 다시 불러옵니다">🔄 다시 불러오기</button>
+          <button type="button" class="na-btn na-btn-indigo" id="btnPullAllGroups" title="드롭다운의 모든 반·강의실·부서를 순회하며 한 번에 모두 불러옵니다">📥 전체 일괄 불러오기</button>
+          <span class="ng-hint" id="neisGroupHint">부서·반별 자동 분리 저장</span>
         </div>
 
         <div class="roster-toolbar">
@@ -122,7 +119,7 @@
             <tr>
               <th style="width:30px;"><input type="checkbox" id="chkAllRows" title="전체 선택/해제" /></th>
               <th style="width:46px;">번호</th>
-              <th style="width:74px;">성명</th>
+              <th style="width:112px;">성명 · 학적</th>
               <th style="width:28%;">관찰 키워드 · 메모</th>
               <th>입력 본문 미리보기</th>
               <th style="width:86px;">Byte / 점검</th>
@@ -307,6 +304,9 @@
         </div>
       </div>
 
+      <!-- 영역별 빠른 구분 탭 -->
+      <div class="audit-area-tabs" id="auditAreaTabs" role="tablist"></div>
+
       <!-- 이슈 유형 필터 바 -->
       <div class="audit-filter-bar" id="auditFilterBar">
         <button type="button" class="af-chip active" data-filter="all">전체 <span id="afAll">0</span></button>
@@ -323,11 +323,11 @@
         <table class="roster-table audit-table">
           <thead>
             <tr>
-              <th style="width:66px;">영역</th>
-              <th style="width:92px;">번호 · 성명</th>
-              <th style="width:74px;">판정</th>
+              <th style="width:84px;">영역</th>
+              <th style="width:128px;">번호 · 성명 · 학적</th>
+              <th style="width:78px;">판정</th>
               <th>검출 요약 (교차 · 오타 · 기재금지)</th>
-              <th style="width:78px;">Byte</th>
+              <th style="width:80px;">Byte</th>
             </tr>
           </thead>
           <tbody id="auditResultTbody"></tbody>

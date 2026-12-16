@@ -388,6 +388,24 @@ function autoFixNeisTypos(text, { mode = 'setuk' } = {}) {
   };
 }
 
+/**
+ * 한글 어절 경계 기반 실명 검출기
+ * - '안전한/발전한/도전한' 속 '전한'처럼 단어 내부에 겹치는 오탐을 원천 차단
+ * - 2글자 성명은 인명 조사·호칭('전한은', '전한과', '전한 학생')이나 괄호/따옴표('(전한)') 형태만 검출
+ */
+function containsPersonName(text, name) {
+  const raw = String(text || '');
+  const nm = String(name || '').trim();
+  if (!raw || nm.length < 2) return false;
+  const escaped = nm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const josa = '(?:은|는|이|가|을|를|과|와|의|에게|한테|랑|이랑|도|만|처럼|같이|보다)';
+  const title = '\\s*(?:학생|군|양|씨|님|친구)';
+  const re = nm.length === 2
+    ? new RegExp(`(?<![가-힣])${escaped}(?:${josa}(?![가-힣])|${title}|(?=[)'"”’\\]]))`, 'g')
+    : new RegExp(`(?<![가-힣])${escaped}(?:${title}|${josa}(?![가-힣])|(?![가-힣]))`, 'g');
+  return re.test(raw);
+}
+
 function auditNeisEntry(text, { maxBytes = 1500, studentName = '', mode = 'setuk' } = {}) {
   const raw = String(text || '');
   const bytes = calcNeisBytes(raw);
@@ -426,7 +444,7 @@ function auditNeisEntry(text, { maxBytes = 1500, studentName = '', mode = 'setuk
 
   // 학생 실명이 본문에 직접 들어간 경우 경고
   const cleanName = String(studentName || '').trim();
-  if (cleanName.length >= 2 && raw.includes(cleanName)) {
+  if (containsPersonName(raw, cleanName)) {
     issues.push({
       category: '학생 실명 기재',
       severity: 'warn',
@@ -562,15 +580,50 @@ function normalizeDatasetsForAudit(datasets = {}) {
   if (Array.isArray(norm.creativeNuga) && norm.creativeNuga.length > 0 && (!Array.isArray(norm.creativeNuga_auto) || norm.creativeNuga_auto.length === 0)) {
     norm.creativeNuga_auto = norm.creativeNuga;
   }
+  // 다중 부서/반 분리 키(예: creative_club::밴드부(기초), setuk::1)가 존재하면 구버전 단일 키(creative_club, setuk)의 중복 데이터 제외!
+  const scopedBases = new Set();
+  for (const [k, arr] of Object.entries(norm)) {
+    if (k.includes('::') && Array.isArray(arr) && arr.length > 0) {
+      scopedBases.add(k.slice(0, k.indexOf('::')));
+    }
+  }
+  for (const baseKey of scopedBases) {
+    norm[baseKey] = [];
+  }
   return norm;
 }
 
 function runCrossAuditDatasets(rawDatasets = {}, { creativeSubArea = 'auto', scopeMode = 'all' } = {}) {
   const datasets = normalizeDatasetsForAudit(rawDatasets);
-  const allDomains = AUDIT_DOMAIN_DEFS;
+  const baseDefByKey = new Map(AUDIT_DOMAIN_DEFS.map((d) => [d.key, d]));
+  const allDomains = [...AUDIT_DOMAIN_DEFS];
+  // 동아리 부서별 / 세특 반별 분리 저장 키(예: creative_club::밴드부(심화), setuk::1반) 자동 포함!
+  for (const dsKey of Object.keys(datasets)) {
+    if (!dsKey.includes('::')) continue;
+    const sepIdx = dsKey.indexOf('::');
+    const baseKey = dsKey.slice(0, sepIdx);
+    const groupLabel = dsKey.slice(sepIdx + 2).trim();
+    const baseDef = baseDefByKey.get(baseKey);
+    if (!baseDef || !groupLabel) continue;
+    const shortGrp = groupLabel.length > 7 ? `${groupLabel.slice(0, 7)}…` : groupLabel;
+    allDomains.push({
+      key: dsKey,
+      baseKey,
+      groupLabel,
+      baseMode: baseDef.baseMode,
+      subArea: baseDef.subArea,
+      shortName: `${baseDef.shortName.replace(/^창체·/, '')}·${shortGrp}`,
+      fullName: `${baseDef.fullName} (${groupLabel})`,
+      maxBytes: baseDef.maxBytes,
+    });
+  }
+
   const targetDomains = scopeMode === 'all'
     ? allDomains
-    : allDomains.filter((d) => d.key === scopeMode || (scopeMode === 'creative' && d.baseMode === 'creative') || (scopeMode === 'creativeNuga' && d.baseMode === 'creativeNuga'));
+    : allDomains.filter((d) => d.key === scopeMode
+      || d.baseKey === scopeMode
+      || (scopeMode === 'creative' && d.baseMode === 'creative')
+      || (scopeMode === 'creativeNuga' && d.baseMode === 'creativeNuga'));
   const targetModeIds = targetDomains.map((d) => d.key);
 
   // 1) 전체 학급 학생 성명 목록 수집 (타인 실명 혼입 교차 검사용)
@@ -594,17 +647,20 @@ function runCrossAuditDatasets(rawDatasets = {}, { creativeSubArea = 'auto', sco
     rows.forEach((st, idx) => {
       const no = String((st && st.no) || '').trim();
       const name = String((st && st.name) || '').trim();
+      const status = String((st && st.status) || '').trim();
       const text = String((st && st.text) || '');
       allEntries.push({
         key: `${dom.key}:${idx}`,
         modeId: dom.key,
         baseMode: dom.baseMode,
         subArea: dom.subArea,
+        groupLabel: dom.groupLabel || '',
         modeName: dom.shortName,
         modeFullName: dom.fullName,
         rowIdx: idx,
         no,
         name,
+        status,
         text,
         compareText: stripCommonEventHeaders(text),
         maxBytes,
@@ -622,14 +678,11 @@ function runCrossAuditDatasets(rawDatasets = {}, { creativeSubArea = 'auto', sco
     byStudentName.get(ent.name).push(ent);
   }
 
-  const results = [];
-  let crossCount = 0;
-  let typoCount = 0;
-  let prohibitedCount = 0;
-  let byteOverCount = 0;
-  let styleCount = 0;
+  const allResults = [];
+  const targetModeSet = new Set(targetModeIds);
+  const allDomainIds = allDomains.map((d) => d.key);
 
-  for (const mId of targetModeIds) {
+  for (const mId of allDomainIds) {
     const modeEntries = allEntries.filter((e) => e.modeId === mId);
 
     // 같은 영역 내 중복 번호/성명 검출용 카운트
@@ -695,12 +748,12 @@ function runCrossAuditDatasets(rawDatasets = {}, { creativeSubArea = 'auto', sco
       }
 
       if (trimmed) {
-        // D) 타인 실명 혼입 교차 점검 (다른 학생 이름이 본문에 들어간 치명적 사고 탐지!)
+        // D) 타인 실명 혼입 교차 점검 (한글 어절 경계 적용 → '안전한' 속 '전한' 같은 오탐 차단!)
         const otherMatches = [];
         for (const otherName of allClassNames) {
           if (!otherName || otherName === ent.name) continue;
           if (ent.name && ent.name.includes(otherName)) continue;
-          if (ent.text.includes(otherName)) {
+          if (containsPersonName(ent.text, otherName)) {
             otherMatches.push(otherName);
           }
         }
@@ -715,49 +768,58 @@ function runCrossAuditDatasets(rawDatasets = {}, { creativeSubArea = 'auto', sco
           });
         }
 
-        // E) 같은 영역 내 학생 간 복붙/중복 문장 교차 점검 (학교 공통행사명·날짜 제외, 출결 단답 제외)
-        if (ent.modeId !== 'attendance' && ent.compareText.length >= 45) {
+        // E) 같은 영역 내 학생 간 복붙/중복 문장 교차 점검 (학교 공통행사명·수행평가 도입부·문장 경계 오탐 제외)
+        if (ent.modeId !== 'attendance' && ent.compareText.length >= 50) {
           let bestPeer = null;
           let bestSim = 0;
           let sharedSentence = '';
 
-          // 날짜가 없어도 학급 내 4명 이상(또는 30% 이상)이 똑같이 포함하는 짧은/중간 구절은 학교 공통행사로 간주해 제외
-          const nonEmptyCount = modeEntries.filter((x) => x.compareText.length >= 20).length;
-          const commonThreshold = Math.max(4, Math.ceil(nonEmptyCount * 0.3));
+          // 같은 기본 영역(예: 세특 1~8반 전체)에서 4명 이상이 공통으로 쓰는 수행평가 과제명·상투 도입부는 자동 제외
+          const sameBaseEntries = allEntries.filter((x) => x.baseMode === ent.baseMode && x.subArea === ent.subArea && x.compareText.length >= 20);
+          const nonEmptyCount = sameBaseEntries.length;
+          const commonThreshold = Math.max(4, Math.ceil(Math.min(nonEmptyCount, 30) * 0.25));
           const isClassWideCommonPhrase = (clause) => {
-            if (!clause || clause.length > 68 || nonEmptyCount < 5) return false;
+            if (!clause || clause.length > 75 || nonEmptyCount < 5) return false;
+            const probeStr = clause.length > 22 ? clause.slice(0, 22) : clause;
             let hitStudents = 0;
-            for (const x of modeEntries) {
-              if (x.compareText.includes(clause)) hitStudents++;
+            for (const x of sameBaseEntries) {
+              if (x.compareText.includes(clause) || (clause.length <= 45 && x.compareText.includes(probeStr))) hitStudents++;
               if (hitStudents >= commonThreshold) return true;
             }
             return false;
           };
 
           for (const peer of modeEntries) {
-            if (peer.key === ent.key || peer.compareText.length < 45) continue;
+            if (peer.key === ent.key || peer.compareText.length < 50) continue;
             const simPct = (ent.bigrams.size > 0 && peer.bigrams.size > 0)
               ? Math.round(jaccardSimilarity(ent.bigrams, peer.bigrams) * 100)
               : 0;
 
-            // 1) 행사명·날짜 제거 후 완전 동일 서술문(42자 이상) 또는 연속 45자 이상 동일 구절 체크
+            // 1) 문장 경계(.)를 넘지 않는 단일 문장 내부 비교만 허용!
+            //    ('...태도가 돋보임. 개러지밴드 학급 로고송 제작에서...'처럼 앞문장 끝+공통 과제명 시작이 합쳐지는 오탐 원천 차단)
             let clause = '';
             if (ent.sentences.length > 0 && peer.sentences.length > 0) {
-              for (const s of ent.sentences) {
-                if (peer.sentences.includes(s) && !isClassWideCommonPhrase(s)) {
-                  clause = s;
+              for (const s1 of ent.sentences) {
+                if (s1.length >= 48 && peer.sentences.includes(s1) && !isClassWideCommonPhrase(s1)) {
+                  clause = s1;
                   break;
                 }
               }
-            }
-            if (!clause) {
-              const cand = findSharedClause(ent.compareText, peer.compareText, 45);
-              if (cand && !isClassWideCommonPhrase(cand)) {
-                clause = cand;
+              if (!clause) {
+                for (const s1 of ent.sentences) {
+                  if (s1.length < 50) continue;
+                  for (const s2 of peer.sentences) {
+                    if (s2.length < 50) continue;
+                    const cand = findSharedClause(s1, s2, 50);
+                    if (cand && !isClassWideCommonPhrase(cand)) {
+                      if (cand.length > clause.length) clause = cand;
+                    }
+                  }
+                }
               }
             }
 
-            if (simPct >= 68) {
+            if (simPct >= 72) {
               if (simPct > bestSim || (!bestPeer && clause)) {
                 bestSim = simPct;
                 bestPeer = peer;
@@ -774,10 +836,10 @@ function runCrossAuditDatasets(rawDatasets = {}, { creativeSubArea = 'auto', sco
 
           if (bestPeer) {
             const peerLabel = `${bestPeer.no ? `${bestPeer.no}번 ` : ''}${bestPeer.name || '다른 학생'}`;
-            const isHighSim = bestSim >= 68;
+            const isHighSim = bestSim >= 72;
             const matchBadge = isHighSim
               ? `${peerLabel} (${bestSim}% 유사)`
-              : `${peerLabel} (동일 서술 ${sharedSentence.length}자)`;
+              : `${peerLabel} (동일 문장 ${sharedSentence.length}자)`;
             issues.push({
               type: 'cross',
               category: '학생 간 중복·복붙 의심',
@@ -785,7 +847,7 @@ function runCrossAuditDatasets(rawDatasets = {}, { creativeSubArea = 'auto', sco
               match: matchBadge,
               highlight: sharedSentence ? sharedSentence.slice(0, 28) : '',
               tip: sharedSentence
-                ? `'${peerLabel}' 학생과 개별 서술 문구("${sharedSentence.slice(0, 36)}…")가 중복됩니다. (학교 공통행사명 제외 기준)`
+                ? `'${peerLabel}' 학생과 개별 서술 문구("${sharedSentence.slice(0, 36)}…")가 중복됩니다. (학교 공통행사·과제명 제외 기준)`
                 : `'${peerLabel}' 학생과 개별 서술 유사도가 ${bestSim}%로 높습니다. 복붙 중복 여부를 확인해 주세요.`,
             });
           }
@@ -828,24 +890,18 @@ function runCrossAuditDatasets(rawDatasets = {}, { creativeSubArea = 'auto', sco
       const errorCount = issues.filter((i) => i.severity === 'error').length;
       const warnCount = issues.filter((i) => i.severity === 'warn').length;
 
-      for (const i of issues) {
-        if (i.type === 'cross') crossCount++;
-        else if (i.type === 'typo') typoCount++;
-        else if (i.type === 'prohibited') prohibitedCount++;
-        else if (i.type === 'byte') byteOverCount++;
-        else if (i.type === 'style') styleCount++;
-      }
-
-      results.push({
+      allResults.push({
         key: ent.key,
         modeId: ent.modeId,
         baseMode: ent.baseMode || ent.modeId,
         subArea: ent.subArea || '',
+        groupLabel: ent.groupLabel || '',
         modeName: ent.modeName,
         modeFullName: ent.modeFullName,
         rowIdx: ent.rowIdx,
         no: ent.no,
         name: ent.name,
+        status: ent.status || '',
         text: ent.text,
         bytes: base.bytes,
         maxBytes: ent.maxBytes,
@@ -857,12 +913,57 @@ function runCrossAuditDatasets(rawDatasets = {}, { creativeSubArea = 'auto', sco
     }
   }
 
-  // 심각(error) → 주의(warn) → 통과 순으로 정렬하되 같은 등급 내에서는 영역·번호 순 유지
+  // 영역별 전체 오류/주의 요약 (단일 영역 탭을 보고 있을 때도 모든 영역 탭의 오류 배지 실시간 표시!)
+  const areaStats = {
+    all: { total: 0, err: 0, warn: 0 },
+    setuk: { total: 0, err: 0, warn: 0 },
+    behavior: { total: 0, err: 0, warn: 0 },
+    creative_auto: { total: 0, err: 0, warn: 0 },
+    creative_club: { total: 0, err: 0, warn: 0 },
+    creative_career: { total: 0, err: 0, warn: 0 },
+    attendance: { total: 0, err: 0, warn: 0 },
+  };
+  for (const r of allResults) {
+    const areaKey = r.baseMode === 'creative'
+      ? `creative_${r.subArea || 'auto'}`
+      : r.baseMode;
+    const isErr = r.errorCount > 0;
+    const isWarn = !isErr && r.warnCount > 0;
+    if (areaStats[areaKey]) {
+      areaStats[areaKey].total++;
+      if (isErr) areaStats[areaKey].err++;
+      else if (isWarn) areaStats[areaKey].warn++;
+      areaStats.all.total++;
+      if (isErr) areaStats.all.err++;
+      else if (isWarn) areaStats.all.warn++;
+    }
+  }
+
+  const results = allResults.filter((r) => targetModeSet.has(r.modeId));
+  let crossCount = 0;
+  let typoCount = 0;
+  let prohibitedCount = 0;
+  let byteOverCount = 0;
+  let styleCount = 0;
+  for (const r of results) {
+    for (const i of r.issues) {
+      if (i.type === 'cross') crossCount++;
+      else if (i.type === 'typo') typoCount++;
+      else if (i.type === 'prohibited') prohibitedCount++;
+      else if (i.type === 'byte') byteOverCount++;
+      else if (i.type === 'style') styleCount++;
+    }
+  }
+
+  // 심각(error) → 주의(warn) → 일반(통과·미입력은 번호순 유지!)
   results.sort((a, b) => {
-    const rank = (x) => (x.errorCount > 0 ? 0 : x.warnCount > 0 ? 1 : x.isEmpty ? 3 : 2);
+    const rank = (x) => (x.errorCount > 0 ? 0 : x.warnCount > 0 ? 1 : 2);
     const diff = rank(a) - rank(b);
     if (diff !== 0) return diff;
-    return 0;
+    const na = parseInt(String(a.no || '').replace(/[^0-9]/g, ''), 10);
+    const nb = parseInt(String(b.no || '').replace(/[^0-9]/g, ''), 10);
+    if (!Number.isNaN(na) && !Number.isNaN(nb) && na !== nb) return na - nb;
+    return a.rowIdx - b.rowIdx;
   });
 
   const nonEmpty = results.filter((r) => !r.isEmpty);
@@ -879,6 +980,7 @@ function runCrossAuditDatasets(rawDatasets = {}, { creativeSubArea = 'auto', sco
       prohibitedCount,
       byteOverCount,
       styleCount,
+      areaStats,
     },
     items: results,
   };
@@ -986,6 +1088,8 @@ const DEFAULT_NEIS_AUTO_STATE = {
     'creative:career': [],
     behavior: [],
   },
+  // 나이스 상단 부서명(동아리)·반/과목(세특) 다중 선택 목록 및 현재 선택 상태
+  neisGroups: {},
 };
 
 function mergeNugaArchiveRecords(existing = [], incoming = []) {

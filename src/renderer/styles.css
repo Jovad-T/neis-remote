@@ -186,6 +186,29 @@ html, body {
   filter: brightness(0.95);
 }
 
+/* GitHub 새 버전 업데이트 알림 버튼 (가정통신문 메이커 옆) */
+.update-alert-pill {
+  background: linear-gradient(135deg, #f43f5e, #f97316) !important;
+  color: #ffffff !important;
+  border-color: #be123c !important;
+  box-shadow: 0 2px 10px rgba(244, 63, 94, 0.35);
+  animation: updatePulse 2.4s ease-in-out infinite;
+}
+.update-alert-pill.is-downloading {
+  background: linear-gradient(135deg, #2563eb, #0284c7) !important;
+  border-color: #1d4ed8 !important;
+  animation: none;
+}
+.update-alert-pill.is-ready {
+  background: linear-gradient(135deg, #059669, #10b981) !important;
+  border-color: #047857 !important;
+  animation: none;
+}
+@keyframes updatePulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(244, 63, 94, 0.45); }
+  50% { box-shadow: 0 0 0 6px rgba(244, 63, 94, 0); }
+}
+
 /* ==========================================================================
    메인 앱 셸 & 상단 툴바
    ========================================================================== */

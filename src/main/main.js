@@ -18,67 +18,90 @@ const {
 
 const { EDUCATION_OFFICES, getOfficeByCode } = require('../data/educationOffices');
 const { COLOR_PRESETS, THEMES } = require('../data/defaults');
-const { DOC_TYPES, BUILTIN_PRESETS, COMMON_PHRASES, EDUFINE_STANDARD_FORMS } = require('../data/docMakerDefaults');
-const {
-  NOTICE_TYPES,
-  PAPER_STYLES,
-  SLIP_MODES,
-  SEASONAL_GREETINGS,
-  NOTICE_PRESETS,
-} = require('../data/noticeMakerDefaults');
-const {
-  NEIS_MODES,
-  QUICK_COMMON_PHRASES,
-  SAMPLE_STUDENTS,
-  autoFixNeisTypos,
-  runCrossAuditDatasets,
-} = require('../data/neisAutoDefaults');
+let DOC_TYPES; let BUILTIN_PRESETS; let COMMON_PHRASES; let EDUFINE_STANDARD_FORMS;
+let NOTICE_TYPES; let PAPER_STYLES; let SLIP_MODES; let SEASONAL_GREETINGS; let NOTICE_PRESETS;
+let NEIS_MODES; let QUICK_COMMON_PHRASES; let SAMPLE_STUDENTS; let autoFixNeisTypos; let runCrossAuditDatasets;
 const { ConfigStore } = require('./store');
-const { buildDocxBuffer, listGeminiModels, generateAiDraft } = require('./docMakerService');
-const {
-  buildNoticeDocxBuffer,
-  buildEdufineNoticeDraftText,
-  generateNoticeAiDraft,
-} = require('./noticeMakerService');
-const {
-  fileToDataUrl,
-  importSchoolTemplateFile,
-  importSchoolImageFile,
-  fillAttachedTemplateBuffer,
-} = require('./noticeTemplateService');
-const {
-  importStudentsFromFile,
-  buildCsvBuffer,
-  buildAuditReportCsvBuffer,
-  generateNeisEntryAi,
-} = require('./neisAutoService');
-const {
-  readNeisRosterFromView,
-  fillSingleNeisStudentInView,
-  readNeisActivityDatesFromView,
-  selectNeisActivityDateInView,
-  clickNeisSubTabInView,
-  probeNeisCurrentScreenInView,
-  clickNeisSearchButtonInView,
-  checkAndDismissNeisAlertInView,
-} = require('./neisAutoWebEngine');
-const { listWxsWindowHwnds, autoFillWxsDraft } = require('./wxsBridge');
-const {
-  runKeepAliveCheck,
-  scanMenusInView,
-  navigateToMenuInView,
-  launchServiceInPortalView,
-  isServiceUiReady,
-  selectEdufineFormInView,
-  waitForEdufineEditorReady,
-  fillEdufineFieldsInView,
-  probePumuiGridStateInView,
-  fillPumuiItemsInView,
-  fillPumuiDatesInView,
-  autoSelectPumuiBudgetInView,
-  showNavCurtain,
-  hideNavCurtain,
-} = require('./webAutomation');
+let buildDocxBuffer; let listGeminiModels; let generateAiDraft;
+let buildNoticeDocxBuffer; let buildEdufineNoticeDraftText; let generateNoticeAiDraft;
+let fileToDataUrl; let importSchoolTemplateFile; let importSchoolImageFile; let fillAttachedTemplateBuffer;
+let importStudentsFromFile; let buildCsvBuffer; let buildAuditReportCsvBuffer; let generateNeisEntryAi;
+let readNeisRosterFromView; let fillSingleNeisStudentInView; let readNeisActivityDatesFromView;
+let selectNeisActivityDateInView; let clickNeisSubTabInView; let probeNeisCurrentScreenInView;
+let clickNeisSearchButtonInView; let checkAndDismissNeisAlertInView;
+let readNeisFilterGroupsInView; let selectNeisFilterGroupInView;
+let listWxsWindowHwnds; let autoFillWxsDraft;
+let runKeepAliveCheck; let scanMenusInView; let navigateToMenuInView; let launchServiceInPortalView;
+let isServiceUiReady; let selectEdufineFormInView; let waitForEdufineEditorReady; let fillEdufineFieldsInView;
+let probePumuiGridStateInView; let fillPumuiItemsInView; let fillPumuiDatesInView; let autoSelectPumuiBudgetInView;
+let showNavCurtain; let hideNavCurtain;
+let checkLatestGithubRelease; let downloadFileWithProgress;
+
+const HOT_RELOADABLE_MODULES = [
+  '../data/docMakerDefaults',
+  '../data/noticeMakerDefaults',
+  '../data/neisAutoDefaults',
+  './docMakerService',
+  './noticeMakerService',
+  './noticeTemplateService',
+  './neisAutoService',
+  './neisAutoWebEngine',
+  './wxsBridge',
+  './webAutomation',
+  './updateChecker',
+];
+
+function loadBackendModules({ clearCache = false } = {}) {
+  if (clearCache) {
+    for (const rel of HOT_RELOADABLE_MODULES) {
+      try {
+        const resolved = require.resolve(rel);
+        delete require.cache[resolved];
+      } catch {
+        // ignore
+      }
+    }
+  }
+  ({ DOC_TYPES, BUILTIN_PRESETS, COMMON_PHRASES, EDUFINE_STANDARD_FORMS } = require('../data/docMakerDefaults'));
+  ({ NOTICE_TYPES, PAPER_STYLES, SLIP_MODES, SEASONAL_GREETINGS, NOTICE_PRESETS } = require('../data/noticeMakerDefaults'));
+  ({ NEIS_MODES, QUICK_COMMON_PHRASES, SAMPLE_STUDENTS, autoFixNeisTypos, runCrossAuditDatasets } = require('../data/neisAutoDefaults'));
+  ({ buildDocxBuffer, listGeminiModels, generateAiDraft } = require('./docMakerService'));
+  ({ buildNoticeDocxBuffer, buildEdufineNoticeDraftText, generateNoticeAiDraft } = require('./noticeMakerService'));
+  ({ fileToDataUrl, importSchoolTemplateFile, importSchoolImageFile, fillAttachedTemplateBuffer } = require('./noticeTemplateService'));
+  ({ importStudentsFromFile, buildCsvBuffer, buildAuditReportCsvBuffer, generateNeisEntryAi } = require('./neisAutoService'));
+  ({
+    readNeisRosterFromView,
+    fillSingleNeisStudentInView,
+    readNeisActivityDatesFromView,
+    selectNeisActivityDateInView,
+    clickNeisSubTabInView,
+    probeNeisCurrentScreenInView,
+    clickNeisSearchButtonInView,
+    checkAndDismissNeisAlertInView,
+    readNeisFilterGroupsInView,
+    selectNeisFilterGroupInView,
+  } = require('./neisAutoWebEngine'));
+  ({ listWxsWindowHwnds, autoFillWxsDraft } = require('./wxsBridge'));
+  ({
+    runKeepAliveCheck,
+    scanMenusInView,
+    navigateToMenuInView,
+    launchServiceInPortalView,
+    isServiceUiReady,
+    selectEdufineFormInView,
+    waitForEdufineEditorReady,
+    fillEdufineFieldsInView,
+    probePumuiGridStateInView,
+    fillPumuiItemsInView,
+    fillPumuiDatesInView,
+    autoSelectPumuiBudgetInView,
+    showNavCurtain,
+    hideNavCurtain,
+  } = require('./webAutomation'));
+  ({ checkLatestGithubRelease, downloadFileWithProgress } = require('./updateChecker'));
+}
+
+loadBackendModules({ clearCache: false });
 
 const PARTITION = 'persist:my-neis-remote';
 
@@ -101,11 +124,30 @@ const keepAliveStatus = {
   lastExtendedAt: null,
   lastReason: '',
   remainingSeconds: null,
+  secondAuthSeconds: null,
+  syncedAt: 0,
   extendCount: 0,
   lastFallbackAt: 0,
 };
 
+const updateInfo = {
+  hasUpdate: false,
+  currentVersion: '',
+  latestVersion: '',
+  releaseName: '',
+  releaseNotes: '',
+  releaseUrl: '',
+  downloadUrl: '',
+  assetName: '',
+  assetSize: 0,
+  downloading: false,
+  downloadPercent: 0,
+  downloadedPath: '',
+  lastCheckedAt: null,
+};
+
 let keepAliveTimer = null;
+let updateCheckTimer = null;
 let keepAliveRunning = false;
 let broadcastTimer = null;
 let resizeLayoutTimer = null;
@@ -267,6 +309,7 @@ function sendStateNow() {
     activeTabId,
     tabs: getSerializedTabs(),
     keepAliveStatus,
+    updateInfo,
     isMaximized: mainWindow.isMaximized(),
     headerHeight: getToolbarHeight(),
   });
@@ -842,7 +885,9 @@ async function runKeepAliveAcrossServices(manualTrigger = false) {
     const forceFallback = manualTrigger || (now - keepAliveStatus.lastFallbackAt >= fallbackMs);
 
     let anyExtended = false;
-    let bestRemaining = null;
+    let displayRemaining = null;
+    let displayPriority = -1;
+    let displaySecondAuth = null;
     let sawAnyTimer = false;
     let reason = '';
 
@@ -851,12 +896,19 @@ async function runKeepAliveAcrossServices(manualTrigger = false) {
       try {
         const res = await runKeepAliveCheck(tab.view.webContents, {
           thresholdMinutes: cfg.keepAlive.thresholdMinutes,
+          secondAuthThresholdMinutes: 10,
           autoConfirmDialog: cfg.keepAlive.autoConfirmDialog,
           forceFallback,
         });
         if (res.sawTimer) sawAnyTimer = true;
-        if (res.remainingSeconds !== null && (bestRemaining === null || res.remainingSeconds < bestRemaining)) {
-          bestRemaining = res.remainingSeconds;
+        // 상단 바 표시 시간은 현재 활성 서비스 탭 > 나이스 > K-에듀파인 > 업무포털 순으로 우선 동기화!
+        const prio = tab.id === activeTabId ? 40 : (tab.key === 'neis' ? 30 : (tab.key === 'edufine' ? 20 : 10));
+        if (res.remainingSeconds !== null && prio >= displayPriority) {
+          displayRemaining = res.remainingSeconds;
+          displayPriority = prio;
+        }
+        if (res.secondAuthSeconds !== null && (displaySecondAuth === null || res.secondAuthSeconds < displaySecondAuth)) {
+          displaySecondAuth = res.secondAuthSeconds;
         }
         if (res.extended) {
           anyExtended = true;
@@ -868,7 +920,9 @@ async function runKeepAliveAcrossServices(manualTrigger = false) {
     }
 
     keepAliveStatus.lastCheckAt = now;
-    keepAliveStatus.remainingSeconds = bestRemaining;
+    keepAliveStatus.syncedAt = Date.now();
+    keepAliveStatus.remainingSeconds = displayRemaining;
+    keepAliveStatus.secondAuthSeconds = displaySecondAuth;
     if (forceFallback && !sawAnyTimer) {
       keepAliveStatus.lastFallbackAt = now;
     }
@@ -876,7 +930,9 @@ async function runKeepAliveAcrossServices(manualTrigger = false) {
       keepAliveStatus.lastExtendedAt = now;
       keepAliveStatus.lastReason = reason;
       keepAliveStatus.extendCount += 1;
-      sendToast(`로그인 자동 연장 완료: ${reason}`, 'success');
+      sendToast(`자동 연장 완료: ${reason}`, 'success');
+      // 연장 직후 0.8초 뒤 새 타이머 값 즉시 재동기화
+      setTimeout(() => runKeepAliveAcrossServices(false), 800);
     } else if (manualTrigger) {
       sendToast('현재 화면에서 연장할 버튼이나 확인창이 아직 없습니다. (정상 유지 중)', 'info');
     }
@@ -888,9 +944,132 @@ async function runKeepAliveAcrossServices(manualTrigger = false) {
 
 function startKeepAliveScheduler() {
   if (keepAliveTimer) clearInterval(keepAliveTimer);
+  // 15초마다 초경량 동기화 (나이스 로그인·2차인증 잔여시간 일치 + 2차인증 10분 이내 자동 연장 보장)
   keepAliveTimer = setInterval(() => {
     runKeepAliveAcrossServices(false);
-  }, 60 * 1000);
+  }, 15 * 1000);
+}
+
+async function checkAppUpdate(manualTrigger = false) {
+  if (updateInfo.downloading) return { ok: true, ...updateInfo };
+  const currentVersion = app.getVersion() || '1.1.0';
+  updateInfo.currentVersion = currentVersion;
+  try {
+    const res = await checkLatestGithubRelease({
+      currentVersion,
+      execPath: process.execPath || '',
+    });
+    updateInfo.hasUpdate = Boolean(res.hasUpdate);
+    updateInfo.latestVersion = res.latestVersion || currentVersion;
+    updateInfo.releaseName = res.releaseName || '';
+    updateInfo.releaseNotes = res.releaseNotes || '';
+    updateInfo.releaseUrl = res.releaseUrl || '';
+    updateInfo.downloadUrl = res.downloadUrl || '';
+    updateInfo.assetName = res.assetName || '';
+    updateInfo.assetSize = res.assetSize || 0;
+    updateInfo.lastCheckedAt = Date.now();
+    if (updateInfo.downloadedPath && !updateInfo.downloadedPath.includes(updateInfo.latestVersion)) {
+      updateInfo.downloadedPath = '';
+    }
+    broadcastState(true);
+    if (manualTrigger) {
+      if (updateInfo.hasUpdate) {
+        sendToast(`🆕 새 버전(v${updateInfo.latestVersion})이 있습니다! 상단 [새버전] 버튼을 눌러 바로 다운로드하세요.`, 'success');
+      } else {
+        sendToast(`현재 최신 버전(v${currentVersion})을 사용 중입니다.`, 'info');
+      }
+    }
+    return { ok: true, ...updateInfo };
+  } catch (err) {
+    if (manualTrigger) {
+      sendToast(`업데이트 확인 실패: ${err.message}`, 'warn');
+    }
+    return { ok: false, error: err.message };
+  }
+}
+
+async function downloadAppUpdate() {
+  if (updateInfo.downloading) {
+    sendToast(`새 버전(v${updateInfo.latestVersion})을 다운로드하는 중입니다 (${updateInfo.downloadPercent}%)…`, 'info');
+    return { ok: true, downloading: true };
+  }
+  if (!updateInfo.hasUpdate) {
+    const checked = await checkAppUpdate(true);
+    if (!checked.ok || !updateInfo.hasUpdate) return checked;
+  }
+  if (updateInfo.downloadedPath && fs.existsSync(updateInfo.downloadedPath)) {
+    const openErr = await shell.openPath(updateInfo.downloadedPath);
+    if (openErr) {
+      shell.showItemInFolder(updateInfo.downloadedPath);
+      sendToast('다운로드 폴더에서 새 버전 파일을 열었습니다.', 'info');
+    } else {
+      sendToast(`새 버전(v${updateInfo.latestVersion}) 설치/실행 파일을 열었습니다!`, 'success');
+    }
+    return { ok: true, filePath: updateInfo.downloadedPath };
+  }
+  if (!updateInfo.downloadUrl) {
+    if (updateInfo.releaseUrl) {
+      await shell.openExternal(updateInfo.releaseUrl);
+      sendToast(`GitHub 릴리즈 페이지(v${updateInfo.latestVersion})를 열었습니다.`, 'info');
+      return { ok: true, openedReleasePage: true };
+    }
+    return { ok: false, error: '다운로드 링크를 찾지 못했습니다.' };
+  }
+
+  const safeName = (updateInfo.assetName || `마이 나이스리모컨 Setup ${updateInfo.latestVersion}.exe`)
+    .replace(/[\\/:*?"<>|]+/g, ' ')
+    .trim();
+  const destPath = path.join(app.getPath('downloads'), safeName);
+
+  updateInfo.downloading = true;
+  updateInfo.downloadPercent = 0;
+  broadcastState(true);
+  sendToast(`📥 새 버전(v${updateInfo.latestVersion}) 다운로드를 시작합니다…`, 'info');
+
+  try {
+    await downloadFileWithProgress(updateInfo.downloadUrl, destPath, {
+      userAgent: `my-neis-remote/${updateInfo.currentVersion || '1.1.0'}`,
+      onProgress: ({ percent }) => {
+        if (percent !== updateInfo.downloadPercent) {
+          updateInfo.downloadPercent = percent;
+          broadcastState(true);
+        }
+      },
+    });
+    updateInfo.downloading = false;
+    updateInfo.downloadPercent = 100;
+    updateInfo.downloadedPath = destPath;
+    broadcastState(true);
+
+    const openErr = await shell.openPath(destPath);
+    if (openErr) {
+      shell.showItemInFolder(destPath);
+      sendToast(`✅ 다운로드 완료! 다운로드 폴더의 '${safeName}'을 실행해 주세요.`, 'success');
+    } else {
+      sendToast(`✅ 새 버전(v${updateInfo.latestVersion}) 다운로드 완료! 설치 파일을 실행합니다.`, 'success');
+    }
+    return { ok: true, filePath: destPath };
+  } catch (err) {
+    updateInfo.downloading = false;
+    updateInfo.downloadPercent = 0;
+    broadcastState(true);
+    sendToast(`다운로드 실패: ${err.message} (릴리즈 페이지를 엽니다)`, 'warn');
+    if (updateInfo.releaseUrl) {
+      await shell.openExternal(updateInfo.releaseUrl);
+    }
+    return { ok: false, error: err.message };
+  }
+}
+
+function startUpdateCheckScheduler() {
+  if (process.argv.includes('--smoke-test')) return;
+  if (updateCheckTimer) clearInterval(updateCheckTimer);
+  setTimeout(() => {
+    checkAppUpdate(false);
+  }, 4000);
+  updateCheckTimer = setInterval(() => {
+    checkAppUpdate(false);
+  }, 2 * 60 * 60 * 1000);
 }
 
 function createTray() {
@@ -1487,9 +1666,13 @@ function registerIpcHandlers() {
     activeTabId,
     tabs: getSerializedTabs(),
     keepAliveStatus,
+    updateInfo,
     isMaximized: mainWindow ? mainWindow.isMaximized() : false,
     headerHeight: getToolbarHeight(),
   }));
+
+  ipcMain.handle('app:checkUpdate', async () => checkAppUpdate(true));
+  ipcMain.handle('app:downloadUpdate', async () => downloadAppUpdate());
 
   ipcMain.handle('config:update', (_e, patch) => {
     const prevTheme = store.getAll().theme;
@@ -1704,7 +1887,20 @@ function registerIpcHandlers() {
 
     if (action === 'back' && wc.canGoBack()) wc.goBack();
     if (action === 'forward' && wc.canGoForward()) wc.goForward();
-    if (action === 'reload') wc.reload();
+    if (action === 'reload') {
+      if (tab.isTool) {
+        try {
+          loadBackendModules({ clearCache: true });
+        } catch (err) {
+          sendToast(`엔진 새로고침 실패: ${err.message}`, 'error');
+          return;
+        }
+        wc.reloadIgnoringCache();
+        sendToast('🔄 도구 화면과 내부 엔진을 새로고침했습니다!', 'success');
+      } else {
+        wc.reloadIgnoringCache();
+      }
+    }
     if (action === 'openExternal') shell.openExternal(wc.getURL());
     if (action === 'navigate' && payload) {
       const formatted = /^https?:\/\//i.test(payload) ? payload : `https://${payload}`;
@@ -1733,6 +1929,41 @@ function registerIpcHandlers() {
   ipcMain.handle('keepAlive:extendNow', async () => {
     await runKeepAliveAcrossServices(true);
     return keepAliveStatus;
+  });
+
+  ipcMain.handle('app:refresh', (_e, opts = {}) => {
+    if (opts && opts.relaunch) {
+      saveCurrentModeBounds();
+      isQuitting = true;
+      app.relaunch();
+      app.exit(0);
+      return { ok: true, relaunched: true };
+    }
+    try {
+      loadBackendModules({ clearCache: true });
+    } catch (err) {
+      sendToast(`엔진 새로고침 중 오류: ${err.message}`, 'error');
+      return { ok: false, error: err.message };
+    }
+    let reloadedTools = 0;
+    for (const tab of tabs.values()) {
+      if (tab.isTool && tab.view && !tab.view.webContents.isDestroyed()) {
+        tab.view.webContents.reloadIgnoringCache();
+        reloadedTools++;
+      }
+    }
+    if (reloadedTools > 0) {
+      sendToast(`🔄 도구 화면(${reloadedTools}개)과 내부 엔진을 즉시 새로고침했습니다! (전체 재시작: Shift+클릭)`, 'success');
+    } else {
+      const curTab = tabs.get(activeTabId);
+      if (curTab && curTab.view && !curTab.view.webContents.isDestroyed()) {
+        curTab.view.webContents.reloadIgnoringCache();
+        sendToast('🔄 현재 화면과 내부 엔진을 새로고침했습니다! (전체 재시작: Shift+클릭)', 'success');
+      } else if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.reloadIgnoringCache();
+      }
+    }
+    return { ok: true, reloadedTools };
   });
 
   // ==================== 내장 도구: 📝 공문/품의 메이커 IPC ====================
@@ -2542,9 +2773,10 @@ function registerIpcHandlers() {
       if (sub === 'club') {
         return {
           titleRe: /동아리활동/,
-          menuPath: ['학급담임', '창의적체험활동', '동아리활동관리(담임용)'],
-          keywords: ['동아리활동관리(담임용)', '동아리활동관리', '동아리활동'],
-          label: '동아리활동관리(담임용)',
+          menuPath: ['동아리담임', '창의적체험활동', '동아리활동관리'],
+          keywords: ['동아리활동관리', '동아리활동'],
+          label: '동아리활동관리',
+          preStepTab: '동아리활동관리',
           subTabForRoster: '학생부자료기록',
         };
       }
@@ -2580,12 +2812,12 @@ function registerIpcHandlers() {
         menuPath: ['학급담임', '출결관리', '출결관리'],
         keywords: ['출결관리', '학급별출결관리', '출결특기사항'],
         label: '출결관리',
-        subTabForRoster: '출결특기사항',
+        subTabForRoster: ['출결특기사항등록', '출결특기사항'],
       };
     }
     return {
       titleRe: /과목별.?세부능력|세부능력.?및.?특기사항/,
-      menuPath: ['교과담임', '성적', '과목별세부능력및특기사항'],
+      menuPath: ['교과담임', '성적처리', '과목별세부능력및특기사항'],
       keywords: ['과목별세부능력및특기사항', '세부능력및특기사항', '과목별세특'],
       label: '과목별세부능력및특기사항',
       subTabForRoster: '',
@@ -2595,7 +2827,7 @@ function registerIpcHandlers() {
   /**
    * 사용자가 나이스 탭을 직접 켜지 않아도 해당 메뉴로 자동 이동 → 서브탭 전환 → [조회] 클릭까지 자동 준비!
    */
-  async function ensureNeisModeScreenReady({ mode = 'setuk', subArea = 'auto', wantNuga = false, autoSearch = true, keepOnNeis = false } = {}) {
+  async function ensureNeisModeScreenReady({ mode = 'setuk', subArea = 'auto', subject = '', groupSelection = null, wantNuga = false, autoSearch = true, keepOnNeis = false } = {}) {
     const prevTabId = activeTabId;
     const restoreView = () => {
       if (!keepOnNeis && prevTabId && tabs.has(prevTabId) && activeTabId !== prevTabId) {
@@ -2655,30 +2887,48 @@ function registerIpcHandlers() {
     let probe = await probeNeisCurrentScreenInView(wc);
     const alreadyOnScreen = Boolean(probe && probe.title && spec.titleRe.test(probe.title));
 
-    const hasExternalAuthPopup = () => BrowserWindow.getAllWindows().some((w) => w !== mainWindow && !w.isDestroyed());
+    const initialTabIds = new Set(tabs.keys());
+    const findNewAuthPopupTab = () => {
+      for (const [tid, tObj] of tabs.entries()) {
+        if (!initialTabIds.has(tid) && !tObj.isTool && tObj.view && !tObj.view.webContents.isDestroyed()) {
+          return tid;
+        }
+      }
+      return null;
+    };
+    const hasExternalAuthPopup = () => Boolean(findNewAuthPopupTab())
+      || BrowserWindow.getAllWindows().some((w) => w !== mainWindow && !w.isDestroyed());
 
     const waitIfSecondAuth = async (curProbe) => {
       if (!(curProbe && curProbe.needsSecondAuth) && !hasExternalAuthPopup()) return { waited: false, ok: true, probe: curProbe };
-      // 2차 인증 팝업이 뜨면 나이스 탭을 그대로 유지하고 사용자가 인증을 마칠 때까지 최대 90초 대기 후 자동 재개!
-      if (activeTabId !== neisTab.id) {
-        activeTabId = neisTab.id;
+      // 2차 인증(인앱 모달 또는 팝업 탭/창)이 뜨면 인증 창을 가리지 않고 유지하며, 선생님이 인증을 마치실 때까지 최대 120초 대기 후 자동 재개!
+      const popupTabId = findNewAuthPopupTab();
+      const targetFocusId = popupTabId || neisTab.id;
+      if (activeTabId !== targetFocusId) {
+        activeTabId = targetFocusId;
         layoutActiveView();
         broadcastState(true);
       }
-      sendToast('🔐 나이스 2차 인증이 필요합니다. 인증을 완료하시면 자동으로 이어서 불러옵니다!', 'warn');
+      sendToast('🔐 나이스 2차 인증이 필요합니다. 인증을 완료하시면 자동으로 이어서 조회·불러옵니다! (최대 2분 대기)', 'warn');
       const authStart = Date.now();
       let latest = curProbe;
-      while (Date.now() - authStart < 90000) {
+      while (Date.now() - authStart < 120000) {
         await new Promise((r) => setTimeout(r, 600));
         if (wc.isDestroyed()) return { waited: true, ok: false, error: '나이스 탭이 닫혔습니다.' };
         latest = await probeNeisCurrentScreenInView(wc);
         if (!latest.needsSecondAuth && !hasExternalAuthPopup()) {
-          await new Promise((r) => setTimeout(r, 500));
+          // 인증 완료 직후 나이스 탭으로 포커스 복귀
+          if (activeTabId !== neisTab.id) {
+            activeTabId = neisTab.id;
+            layoutActiveView();
+            broadcastState(true);
+          }
+          await new Promise((r) => setTimeout(r, 600));
           latest = await probeNeisCurrentScreenInView(wc);
           return { waited: true, ok: true, probe: latest };
         }
       }
-      return { waited: true, ok: false, keepOnAuth: true, error: '2차 인증 대기 시간(90초)이 초과되었습니다. 인증 완료 후 다시 버튼을 눌러 주세요.' };
+      return { waited: true, ok: false, keepOnAuth: true, error: '2차 인증 대기 시간(2분)이 초과되었습니다. 인증 완료 후 다시 버튼을 눌러 주세요.' };
     };
 
     if (!alreadyOnScreen) {
@@ -2707,11 +2957,24 @@ function registerIpcHandlers() {
             return { ok: false, error: authRes.error, keepCurrentTab: true };
           }
           probe = authRes.probe;
-          // 2차 인증 직후 화면이 바로 열리지 않았으면 2.5초 추가 대기
+          // 2차 인증 직후 목표 화면이 자동 열리지 않았으면 2.5초 대기 후 메뉴를 한 번 더 자동 클릭!
           const afterAuthStart = Date.now();
           while (Date.now() - afterAuthStart < 2500 && !(probe && probe.title && spec.titleRe.test(probe.title))) {
             await new Promise((r) => setTimeout(r, 300));
             probe = await probeNeisCurrentScreenInView(wc);
+          }
+          if (!(probe && probe.title && spec.titleRe.test(probe.title))) {
+            await navigateToMenuInView(() => wc, {
+              service: 'neis',
+              menuPath: spec.menuPath,
+              keywords: spec.keywords,
+              label: spec.label,
+            });
+            const retryWait = Date.now();
+            while (Date.now() - retryWait < 3500 && !(probe && probe.title && spec.titleRe.test(probe.title))) {
+              await new Promise((r) => setTimeout(r, 300));
+              probe = await probeNeisCurrentScreenInView(wc);
+            }
           }
           break;
         }
@@ -2737,8 +3000,27 @@ function registerIpcHandlers() {
       };
     }
 
-    // [누가기록] / [학생부자료기록] 서브탭 자동 전환 + 초기 콤보(*학년도) 바인딩 대기
+    const focusNeisView = async (waitMs = 220) => {
+      if (activeTabId !== neisTab.id) {
+        activeTabId = neisTab.id;
+        layoutActiveView();
+        broadcastState(true);
+        await new Promise((r) => setTimeout(r, waitMs));
+      }
+    };
+
+    // 프로세스 스텝 바(예: 동아리활동관리 상단 5단계 중 마지막 [동아리활동관리] 버튼)가 있으면 먼저 전환!
+    if (spec.preStepTab) {
+      await focusNeisView(200);
+      const stepRes = await clickNeisSubTabInView(wc, spec.preStepTab, { isStepperButton: true });
+      if (stepRes && stepRes.ok && !stepRes.alreadyActive) {
+        await new Promise((r) => setTimeout(r, 900));
+      }
+    }
+
+    // [누가기록] / [학생부자료기록] / [출결특기사항등록] 서브탭 자동 전환 + 초기 콤보(*학년도) 바인딩 대기
     if (wantNuga) {
+      await focusNeisView(200);
       const subRes = await clickNeisSubTabInView(wc, '누가기록');
       if (subRes && subRes.ok && !subRes.alreadyActive) {
         // 누가기록 탭 전환 직후 *학년도(2026) 및 활동일자 표가 자동 로드될 때까지 최대 2.4초 대기!
@@ -2751,14 +3033,48 @@ function registerIpcHandlers() {
         }
       }
     } else if (spec.subTabForRoster) {
+      await focusNeisView(200);
       const subRes = await clickNeisSubTabInView(wc, spec.subTabForRoster);
       if (subRes && subRes.ok && !subRes.alreadyActive) {
-        await new Promise((r) => setTimeout(r, 650));
+        // [학생부자료기록] / [출결특기사항등록] 전환 직후 담임 반 자동 조회가 끝날 때까지 최대 2.2초 대기!
+        const subWait = Date.now();
+        while (Date.now() - subWait < 2200) {
+          await new Promise((r) => setTimeout(r, 260));
+          if (wc.isDestroyed()) break;
+          const p0 = await probeNeisCurrentScreenInView(wc);
+          if (p0 && p0.hasStudentRows) break;
+        }
       }
     }
 
-    // 데이터가 아직 조회되지 않았으면 [조회] 버튼 자동 클릭 (학년도 필수 입력 알림 시 900ms 후 1회 재시도)
-    if (autoSearch) {
+    // 특정 부서명(동아리)·반/과목이 지정돼 있으면 나이스 상단 콤보를 해당 항목으로 자동 전환 + [조회] 실행!
+    let groupSwitched = false;
+    if (groupSelection && (groupSelection.value || groupSelection.label)) {
+      await focusNeisView(200);
+      const swRes = await selectNeisFilterGroupInView(wc, groupSelection);
+      if (swRes && swRes.permissionError) {
+        restoreView();
+        return {
+          ok: false,
+          permissionError: true,
+          error: `나이스 [${spec.label}] 자료권한이 존재하지 않습니다 (CM000).`,
+        };
+      }
+      if (swRes && swRes.ok) {
+        groupSwitched = true;
+        const gs0 = Date.now();
+        while (Date.now() - gs0 < 2800) {
+          await new Promise((r) => setTimeout(r, 240));
+          if (wc.isDestroyed()) break;
+          probe = await probeNeisCurrentScreenInView(wc);
+          if ((wantNuga && (probe.hasDateRows || probe.hasStudentRows)) || (!wantNuga && probe.hasStudentRows)) break;
+        }
+      }
+    }
+
+    // 데이터가 아직 조회되지 않았으면 필수 콤보박스 자동 선택 + [조회] 버튼 자동 클릭
+    const allowAutoPickCombo = mode === 'setuk' || (mode === 'creative' && subArea === 'club');
+    if (autoSearch && !groupSwitched) {
       probe = await probeNeisCurrentScreenInView(wc);
       if (probe.needsSecondAuth || hasExternalAuthPopup()) {
         const authRes = await waitIfSecondAuth(probe);
@@ -2771,25 +3087,24 @@ function registerIpcHandlers() {
         ? (!probe.hasDateRows && !probe.hasStudentRows)
         : !probe.hasStudentRows;
       if (needsSearch) {
-        if (activeTabId !== neisTab.id) {
-          activeTabId = neisTab.id;
-          layoutActiveView();
-          broadcastState(true);
-          await new Promise((r) => setTimeout(r, 120));
-        }
-        let searchRes = await clickNeisSearchButtonInView(wc);
+        await focusNeisView(220);
+        let searchRes = await clickNeisSearchButtonInView(wc, { preferredSubject: subject, forcePickAll: false, allowAutoPickCombo });
         if (searchRes && searchRes.requiredFieldError) {
-          // *학년도 콤보가 늦게 바인딩된 경우: 알림 닫고 900ms 대기 후 [조회] 1회 재시도
-          await new Promise((r) => setTimeout(r, 900));
-          searchRes = await clickNeisSearchButtonInView(wc);
+          // 필수 콤보가 늦게 바인딩된 경우: 알림 닫고 750ms 대기 후 [조회] 재시도
+          await new Promise((r) => setTimeout(r, 750));
+          searchRes = await clickNeisSearchButtonInView(wc, { preferredSubject: subject, forcePickAll: allowAutoPickCombo, allowAutoPickCombo });
         }
         if (searchRes && searchRes.permissionError) {
-          restoreView();
-          return {
-            ok: false,
-            permissionError: true,
-            error: `나이스 [${spec.label}] 자료권한이 존재하지 않습니다 (CM000). 나이스에서 담당 학급·동아리·과목 권한을 확인해 주세요.`,
-          };
+          // 담임 화면에서 알림창 뒤로 이미 학생 명렬(Total 23 등)이 정상 로드된 경우에는 그대로 진행!
+          const afterPermProbe = await probeNeisCurrentScreenInView(wc);
+          if (!(afterPermProbe && afterPermProbe.hasStudentRows)) {
+            restoreView();
+            return {
+              ok: false,
+              permissionError: true,
+              error: `나이스 [${spec.label}] 자료권한이 존재하지 않습니다 (CM000). 나이스에서 담당 학급·동아리·과목 권한을 확인해 주세요.`,
+            };
+          }
         }
         const s0 = Date.now();
         while (Date.now() - s0 < 3000) {
@@ -2845,12 +3160,48 @@ function registerIpcHandlers() {
     const ready = await ensureNeisModeScreenReady({
       mode: String(payload.mode || 'setuk'),
       subArea: String(payload.subArea || 'auto'),
+      subject: String(payload.subject || ''),
+      groupSelection: payload.groupSelection || null,
       wantNuga: Boolean(payload.wantNuga),
       autoSearch: payload.autoSearch !== false,
       keepOnNeis: Boolean(payload.keepOnNeis),
     });
     if (!ready.ok) return { ok: false, error: ready.error };
     return { ok: true, label: ready.spec.label };
+  });
+
+  ipcMain.handle('neisAuto:switchGroup', async (_e, payload = {}) => {
+    const modeId = String((payload && payload.mode) || 'setuk');
+    const subArea = String((payload && payload.subArea) || 'auto');
+    const subject = String((payload && payload.subject) || '');
+    const groupSelection = (payload && payload.groupSelection) || null;
+    const keepOnNeis = Boolean(payload && payload.keepOnNeis);
+    const ready = await ensureNeisModeScreenReady({
+      mode: modeId,
+      subArea,
+      subject,
+      groupSelection,
+      wantNuga: false,
+      autoSearch: true,
+      keepOnNeis,
+    });
+    if (!ready.ok) return { ok: false, error: ready.error, students: [], filterGroups: [] };
+    const neisTab = ready.neisTab;
+    try {
+      const modeMeta = NEIS_MODES.find((m) => m.id === modeId) || null;
+      const res = await readNeisRosterFromView(neisTab.view.webContents, {
+        mode: modeId,
+        columnHints: modeMeta ? modeMeta.columnHints : [],
+        fastCprOnly: false,
+      });
+      const fgRes = keepOnNeis ? null : await readNeisFilterGroupsInView(neisTab.view.webContents);
+      return {
+        ...res,
+        filterGroups: (fgRes && fgRes.groups) || [],
+      };
+    } finally {
+      if (!keepOnNeis) ready.restoreView();
+    }
   });
 
   ipcMain.handle('neisAuto:restoreToolTab', () => {
@@ -2867,6 +3218,7 @@ function registerIpcHandlers() {
   ipcMain.handle('neisAuto:readRoster', async (_e, payload = {}) => {
     const modeId = String((payload && payload.mode) || '');
     const subArea = String((payload && payload.subArea) || 'auto');
+    const subject = String((payload && payload.subject) || '');
     const autoNavigate = payload && payload.autoNavigate !== false;
     const isNugaMode = modeId === 'creativeNuga' || modeId === 'behaviorNuga';
 
@@ -2877,6 +3229,8 @@ function registerIpcHandlers() {
       const ready = await ensureNeisModeScreenReady({
         mode: modeId,
         subArea,
+        subject,
+        groupSelection: (payload && payload.groupSelection) || null,
         wantNuga: isNugaMode,
         autoSearch: true,
         keepOnNeis: false,
@@ -2895,18 +3249,18 @@ function registerIpcHandlers() {
         columnHints: modeMeta ? modeMeta.columnHints : [],
         fastCprOnly: Boolean(payload && payload.fastCprOnly),
       });
-      // 안전망: 자동 이동 모드인데 아직 학생 명렬이 안 읽혔으면 [조회] 버튼을 한 번 더 누르고 2.2초 대기 후 재시도!
+      // 안전망: 자동 이동 모드인데 아직 학생 명렬이 안 읽혔으면 필수 콤보 선택 + [조회]를 한 번 더 누르고 최대 2.6초 대기 후 재시도!
       if (autoNavigate && !payload.fastCprOnly && (!res || !res.ok || !Array.isArray(res.students) || res.students.length === 0)) {
         if (activeTabId !== neisTab.id) {
           activeTabId = neisTab.id;
           layoutActiveView();
           broadcastState(true);
-          await new Promise((r) => setTimeout(r, 120));
+          await new Promise((r) => setTimeout(r, 220));
         }
-        const retrySearch = await clickNeisSearchButtonInView(neisTab.view.webContents);
+        const retrySearch = await clickNeisSearchButtonInView(neisTab.view.webContents, { preferredSubject: subject, forcePickAll: true });
         if (retrySearch && retrySearch.ok) {
           const waitRetry = Date.now();
-          while (Date.now() - waitRetry < 2400) {
+          while (Date.now() - waitRetry < 2600) {
             await new Promise((r) => setTimeout(r, 300));
             const p = await probeNeisCurrentScreenInView(neisTab.view.webContents);
             if (p && p.hasStudentRows) break;
@@ -2920,7 +3274,7 @@ function registerIpcHandlers() {
       }
       try {
         const logPath = path.join(app.getPath('userData'), 'neis-roster-debug.log');
-        const hasUsefulDebug = Boolean(res.ok || (res.debug && res.debug.allGridDebug && res.debug.allGridDebug.length > 0));
+        const hasUsefulDebug = Boolean(!payload.fastCprOnly || res.ok || (res.debug && res.debug.allGridDebug && res.debug.allGridDebug.length > 0));
         if (hasUsefulDebug || !fs.existsSync(logPath)) {
           fs.writeFileSync(
             logPath,
@@ -2940,6 +3294,16 @@ function registerIpcHandlers() {
         }
       } catch {
         // ignore
+      }
+      if (!payload.fastCprOnly) {
+        try {
+          const fgRes = await readNeisFilterGroupsInView(neisTab.view.webContents);
+          if (fgRes && Array.isArray(fgRes.groups) && fgRes.groups.length > 0) {
+            res.filterGroups = fgRes.groups;
+          }
+        } catch {
+          // ignore
+        }
       }
       return res;
     } finally {
@@ -2991,6 +3355,16 @@ function registerIpcHandlers() {
       } catch {
         // ignore
       }
+      if (!payload.fastCprOnly) {
+        try {
+          const fgRes = await readNeisFilterGroupsInView(neisTab.view.webContents);
+          if (fgRes && Array.isArray(fgRes.groups) && fgRes.groups.length > 0) {
+            res.filterGroups = fgRes.groups;
+          }
+        } catch {
+          // ignore
+        }
+      }
       return res;
     } finally {
       if (autoNavigate) restoreView();
@@ -3021,6 +3395,8 @@ function registerIpcHandlers() {
     const ready = await ensureNeisModeScreenReady({
       mode: modeId,
       subArea,
+      subject: String(payload.subject || ''),
+      groupSelection: payload.groupSelection || null,
       wantNuga: isNugaMode,
       autoSearch: true,
       keepOnNeis: true,
@@ -3106,6 +3482,8 @@ function registerIpcHandlers() {
     const ready = await ensureNeisModeScreenReady({
       mode: modeId,
       subArea,
+      subject: String(payload.subject || ''),
+      groupSelection: payload.groupSelection || null,
       wantNuga: isNugaMode,
       autoSearch: true,
       keepOnNeis: true,
@@ -3193,11 +3571,13 @@ app.whenReady().then(() => {
   createTray();
   createMainWindow();
   startKeepAliveScheduler();
+  startUpdateCheckScheduler();
 });
 
 app.on('before-quit', () => {
   isQuitting = true;
   if (keepAliveTimer) clearInterval(keepAliveTimer);
+  if (updateCheckTimer) clearInterval(updateCheckTimer);
 });
 
 app.on('window-all-closed', () => {

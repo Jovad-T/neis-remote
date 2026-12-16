@@ -10,6 +10,7 @@ const state = {
   activeTabId: null,
   tabs: [],
   keepAliveStatus: null,
+  updateInfo: null,
   isMaximized: false,
 
   // 모달 & 편집기 UI 상태
@@ -201,6 +202,7 @@ function renderToolbar() {
         lbl.textContent = btn.label;
         pill.appendChild(lbl);
 
+        pill.dataset.btnId = btn.id;
         pill.addEventListener('click', (ev) => {
           neisRemote.triggerButton(btn.id, { shift: Boolean(ev.shiftKey) });
         });
@@ -209,20 +211,108 @@ function renderToolbar() {
     });
   }
 
-  // 우측 로그인 유지 상태
-  const kaEnabled = Boolean(cfg.keepAlive && cfg.keepAlive.enabled);
-  const kaDot = $('toolbarKaDot');
-  const foldDot = $('foldKeepAliveDot');
-  kaDot.classList.toggle('off', !kaEnabled);
-  foldDot.style.background = kaEnabled ? '#10b981' : '#94a3b8';
+  // GitHub 최신 릴리즈 새 버전 알림 배지 (가정통신문 메이커 바로 옆에 표시!)
+  renderUpdatePill();
 
-  const remText = state.keepAliveStatus ? formatSeconds(state.keepAliveStatus.remainingSeconds) : null;
-  $('toolbarKaText').textContent = !kaEnabled ? '유지 꺼짐' : (remText ? remText : '유지 ON');
+  // 우측 로그인 유지 상태 (1초 단위 실시간 카운트다운 + 2차인증 잔여시간 표시)
+  updateKeepAliveBadgeNow();
 
   // 미니/큰화면 토글 버튼 표시
   $('btnToggleMini').title = state.windowMode === 'mini' ? '큰 화면으로 펼치기' : '상단 미니 바로 전환';
   $('btnWinMax').textContent = state.isMaximized ? '❐' : '□';
 }
+
+function renderUpdatePill() {
+  const container = $('toolbarButtons');
+  if (!container) return;
+  const info = state.updateInfo;
+  let pill = $('btnUpdatePill');
+
+  if (!info || !info.hasUpdate) {
+    if (pill) pill.remove();
+    return;
+  }
+
+  if (!pill) {
+    pill = document.createElement('button');
+    pill.id = 'btnUpdatePill';
+    pill.type = 'button';
+    pill.className = 'remote-pill update-alert-pill';
+    pill.addEventListener('click', () => {
+      neisRemote.downloadUpdate();
+    });
+    // 가정통신문 메이커 버튼 바로 오른쪽에 배치 (없으면 툴바 맨 끝에 추가)
+    const noticeBtn = container.querySelector('[data-btn-id="btn-tool-notice-maker"]');
+    if (noticeBtn && noticeBtn.nextSibling) {
+      container.insertBefore(pill, noticeBtn.nextSibling);
+    } else if (noticeBtn) {
+      container.appendChild(pill);
+    } else {
+      container.appendChild(pill);
+    }
+  }
+
+  pill.classList.toggle('is-downloading', Boolean(info.downloading));
+  pill.classList.toggle('is-ready', Boolean(info.downloadedPath && !info.downloading));
+
+  if (info.downloading) {
+    pill.innerHTML = `<span class="pill-icon">📥</span><span>받는 중 ${info.downloadPercent || 0}%</span>`;
+    pill.title = `새 버전 v${info.latestVersion} 다운로드 중 (${info.downloadPercent || 0}%)`;
+  } else if (info.downloadedPath) {
+    pill.innerHTML = `<span class="pill-icon">✅</span><span>v${info.latestVersion} 설치</span>`;
+    pill.title = `다운로드 완료! 클릭하여 새 버전(v${info.latestVersion})을 실행합니다.`;
+  } else {
+    pill.innerHTML = `<span class="pill-icon">🆕</span><span>새버전 v${info.latestVersion}</span>`;
+    const notes = info.releaseNotes ? `\n\n${info.releaseNotes}` : '';
+    pill.title = `현재 v${info.currentVersion} → 최신 v${info.latestVersion}\n클릭하면 GitHub 최신 배포 파일을 바로 다운로드하고 실행합니다.${notes}`;
+  }
+}
+
+function updateKeepAliveBadgeNow() {
+  const cfg = state.config || {};
+  const kaEnabled = Boolean(cfg.keepAlive && cfg.keepAlive.enabled);
+  const kaDot = $('toolbarKaDot');
+  const foldDot = $('foldKeepAliveDot');
+  if (kaDot) kaDot.classList.toggle('off', !kaEnabled);
+  if (foldDot) foldDot.style.background = kaEnabled ? '#10b981' : '#94a3b8';
+
+  const kaTextEl = $('toolbarKaText');
+  const kaBtnEl = $('btnKeepAliveNow');
+  if (!kaTextEl) return;
+
+  if (!kaEnabled) {
+    kaTextEl.textContent = '유지 꺼짐';
+    return;
+  }
+  const st = state.keepAliveStatus || {};
+  const elapsedSec = st.syncedAt ? Math.max(0, Math.floor((Date.now() - st.syncedAt) / 1000)) : 0;
+  const liveLogin = typeof st.remainingSeconds === 'number' ? Math.max(0, st.remainingSeconds - elapsedSec) : null;
+  const live2fa = typeof st.secondAuthSeconds === 'number' ? Math.max(0, st.secondAuthSeconds - elapsedSec) : null;
+  const remText = formatSeconds(liveLogin);
+  const auth2Text = formatSeconds(live2fa);
+
+  if (remText && auth2Text) {
+    kaTextEl.textContent = `${remText} · 2차 ${auth2Text}`;
+  } else if (auth2Text) {
+    kaTextEl.textContent = `2차 ${auth2Text}`;
+  } else if (remText) {
+    kaTextEl.textContent = remText;
+  } else {
+    kaTextEl.textContent = '유지 ON';
+  }
+  if (kaBtnEl) {
+    const parts = [];
+    if (remText) parts.push(`로그인 잔여 ${remText} (15분 이내 자동연장)`);
+    if (auth2Text) parts.push(`2차인증 잔여 ${auth2Text} (10분 이내 자동연장)`);
+    kaBtnEl.title = parts.length > 0
+      ? `${parts.join(' · ')} — 클릭 시 지금 연장`
+      : '로그인 유지 상태 (클릭 시 즉시 연장 시도)';
+  }
+}
+
+setInterval(() => {
+  if (state && state.config) updateKeepAliveBadgeNow();
+}, 1000);
 
 function renderSubBarAndContent() {
   const isExpanded = state.windowMode === 'expanded';
@@ -832,6 +922,7 @@ function bindEvents() {
   });
   $('btnOpenEditor').addEventListener('click', () => openModal('editor'));
   $('btnOpenHome').addEventListener('click', () => neisRemote.openService('home'));
+  $('btnQuickReload').addEventListener('click', (e) => neisRemote.refreshApp({ relaunch: Boolean(e.shiftKey) }));
   $('btnKeepAliveNow').addEventListener('click', () => neisRemote.extendSessionNow());
   $('btnOpenSettings').addEventListener('click', () => openModal('settings'));
 
@@ -1061,6 +1152,8 @@ function bindEvents() {
 
   $('btnExportConfig').addEventListener('click', () => neisRemote.exportConfig());
   $('btnImportConfig').addEventListener('click', () => neisRemote.importConfig());
+  const btnCheckUpd = $('btnCheckUpdateNow');
+  if (btnCheckUpd) btnCheckUpd.addEventListener('click', () => neisRemote.checkUpdate());
   $('btnResetConfig').addEventListener('click', () => {
     if (window.confirm('모든 버튼 구성과 설정을 처음 상태로 되돌릴까요?')) {
       neisRemote.resetConfig();
@@ -1083,6 +1176,7 @@ async function init() {
   state.activeTabId = initial.activeTabId;
   state.tabs = initial.tabs || [];
   state.keepAliveStatus = initial.keepAliveStatus;
+  state.updateInfo = initial.updateInfo || null;
   state.isMaximized = initial.isMaximized;
 
   bindEvents();
@@ -1099,6 +1193,7 @@ async function init() {
     state.activeTabId = next.activeTabId;
     state.tabs = next.tabs || [];
     state.keepAliveStatus = next.keepAliveStatus;
+    if (next.updateInfo !== undefined) state.updateInfo = next.updateInfo;
     state.isMaximized = next.isMaximized;
     renderAll();
   });

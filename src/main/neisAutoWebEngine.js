@@ -149,7 +149,7 @@ async function readNeisRosterFromView(webContents, options = {}) {
         const isMetaOrNonTextCol = (c) => isAttendanceMode
           ? /brdt|birth|otptFlnm|sameFlnm|dddepNm|ordGrd|clsNm|schorFlctn|extrlInst|shlNm|ymd|dte|date|atteScCd|atteComptHr|atteAbeHr|cnt$|ddCnt|dayCnt|hr$/i.test(c)
           : /brdt|birth|otptFlnm|sameFlnm|dddepNm|ordGrd|clsNm|schorFlctn|extrlInst|atte|atnd|abe|absent|shlNm|ymd|dte|date/i.test(c);
-        const isHtmlOrStatusText = (v) => /<\/?font\b|<br\s*\/?>|^결시\s*:|^(?:질병|인정|미인정|기타)(?:결석|지각|조퇴|결과)$/.test(clean(v));
+        const isHtmlOrStatusText = (v) => /<\\/?font\\b|<br\\s*\\/?>|^결시\\s*:|^(?:질병|인정|미인정|기타)(?:결석|지각|조퇴|결과)$/.test(clean(v));
 
         const allGridDebug = [];
 
@@ -205,6 +205,7 @@ async function readNeisRosterFromView(webContents, options = {}) {
                   header: hObj ? hObj.text : '',
                   ctrlType,
                   isEditable,
+                  cellIndex: di,
                 });
               }
             } catch {}
@@ -369,40 +370,61 @@ async function readNeisRosterFromView(webContents, options = {}) {
                 if (bestNugaCol) textCol = bestNugaCol;
               }
             } else {
+              // 0순위: 화면에서 교사가 실제로 편집 가능한 textarea 셀 컬럼 최우선 선택! (행특 gnrlzOpiCn, 창체 speclActSpablMteCn 등)
+              const editableTa = colMeta.find((m) => m.ctrlType === 'textarea' && m.isEditable && m.colName !== nameCol && m.colName !== noCol && !isMetaOrNonTextCol(m.colName) && !isNugaTextColName(m.colName));
+              if (editableTa) textCol = editableTa.colName;
+
               // 1) 리프 헤더가 현재 모드 hintRe에 맞는 비숫자 열 (누가기록 전용 열 및 생년월일 제외)
-              for (const m of colMeta) {
-                if (m.colName === nameCol || m.colName === noCol || isMetaOrNonTextCol(m.colName)) continue;
-                if (isNugaOnlyHeader(m.header)) continue;
-                if (hintRe.test(m.header) && !isNumericOrCodeCol(m.colName)) {
-                  textCol = m.colName;
-                  break;
-                }
-              }
-              // 2) 실제 한글 서술문(길이 18자 이상)이 들어 있는 열 우선 채택 (누가기록/생년월일 열 제외)
-              let bestContentCol = '';
-              let bestContentScore = 0;
-              for (const c of dsCols) {
-                if (c === nameCol || c === noCol || c === dateCol || isNumericOrCodeCol(c) || isMetaOrNonTextCol(c)) continue;
-                if (isNugaTextColName(c)) continue;
-                const st = colTextStats(c);
-                if (st.maxL >= 18 && (st.uniqCount >= 2 || st.maxL >= 35)) {
-                  const sc = st.maxL * 2 + st.avgL + st.hangulRows * 5;
-                  if (sc > bestContentScore) {
-                    bestContentScore = sc;
-                    bestContentCol = c;
+              if (!textCol) {
+                for (const m of colMeta) {
+                  if (m.colName === nameCol || m.colName === noCol || isMetaOrNonTextCol(m.colName)) continue;
+                  if (isNugaOnlyHeader(m.header)) continue;
+                  if (hintRe.test(m.header) && !isNumericOrCodeCol(m.colName)) {
+                    textCol = m.colName;
+                    break;
                   }
                 }
               }
-              if (bestContentCol) {
-                const curSt = textCol ? colTextStats(textCol) : { maxL: 0 };
-                if (!textCol || curSt.maxL < 12) {
-                  textCol = bestContentCol;
+              // 2) 실제 한글 서술문(길이 18자 이상)이 들어 있는 열 우선 채택 (누가기록/생년월일 열 제외)
+              if (!editableTa) {
+                let bestContentCol = '';
+                let bestContentScore = 0;
+                for (const c of dsCols) {
+                  if (c === nameCol || c === noCol || c === dateCol || isNumericOrCodeCol(c) || isMetaOrNonTextCol(c)) continue;
+                  if (isNugaTextColName(c)) continue;
+                  const st = colTextStats(c);
+                  if (st.maxL >= 18 && (st.uniqCount >= 2 || st.maxL >= 35)) {
+                    const sc = st.maxL * 2 + st.avgL + st.hangulRows * 5;
+                    if (sc > bestContentScore) {
+                      bestContentScore = sc;
+                      bestContentCol = c;
+                    }
+                  }
+                }
+                if (bestContentCol) {
+                  const curSt = textCol ? colTextStats(textCol) : { maxL: 0 };
+                  if (!textCol || curSt.maxL < 12) {
+                    textCol = bestContentCol;
+                  }
                 }
               }
               // 3) 본문이 모두 아직 비어있는 경우: 컬럼명 패턴으로 비숫자 서술 열 선택
               if (!textCol) {
-                textCol = dsCols.find((c) => c !== nameCol && c !== noCol && !isNumericOrCodeCol(c) && !isMetaOrNonTextCol(c) && !isNugaTextColName(c) && /spabl|spcl|setuk|sbjt.*cn|bhvr.*cn|act.*cn|atnd.*cn|dtl.*cn|cmpr.*cn|opnn.*cn|cn$|cntn|remk/i.test(c)) || '';
+                textCol = dsCols.find((c) => c !== nameCol && c !== noCol && !isNumericOrCodeCol(c) && !isMetaOrNonTextCol(c) && !isNugaTextColName(c) && /gnrlzOpi|speclActSpabl|spabl|spcl|setuk|sbjt.*cn|bhvr.*cn|act.*cn|atnd.*cn|dtl.*cn|cmpr.*cn|opnn.*cn|cn$|cntn|remk/i.test(c)) || '';
               }
+            }
+
+            // 학적변동 구분 열 탐색 (예: 세특 '학적변동 구분' → codeNm, 행특/창체 schorFlctnScNm / enrScNm)
+            let statusCol = '';
+            let statusCellIdx = -1;
+            for (const m of colMeta) {
+              if (!statusCol && /학적변동|학적구분|학적상태|재학구분/.test(m.header)) {
+                statusCol = m.colName;
+                statusCellIdx = typeof m.cellIndex === 'number' ? m.cellIndex : -1;
+              }
+            }
+            if (!statusCol) {
+              statusCol = dsCols.find((c) => /schorFlctn.*Nm|enrScNm|schorStsNm|statusNm/i.test(c)) || '';
             }
 
             const out = [];
@@ -424,10 +446,14 @@ async function readNeisRosterFromView(webContents, options = {}) {
               if (/^\\d{4}년\\s*\\d{1,2}월\\s*\\d{1,2}일$/.test(txtVal) || isHtmlOrStatusText(txtVal)) txtVal = '';
               const rawDt = (isNugaMode && dateCol) ? clean(row[dateCol]) : '';
               const dateVal = /^\\d{8}$/.test(rawDt) ? (rawDt.slice(0, 4) + '-' + rawDt.slice(4, 6) + '-' + rawDt.slice(6, 8)) : rawDt;
+              let statusVal = statusCol ? clean(row[statusCol]) : '';
+              if (!statusVal && statusCellIdx >= 0 && typeof ctrl.getCellText === 'function') {
+                try { statusVal = clean(ctrl.getCellText(r, statusCellIdx)); } catch {}
+              }
               const key = noVal + ':' + nm;
               if (seen.has(key)) continue;
               seen.add(key);
-              out.push({ no: noVal, name: nm, keywords: '', text: txtVal, date: dateVal, schedule: actTitleVal });
+              out.push({ no: noVal, name: nm, status: statusVal, keywords: '', text: txtVal, date: dateVal, schedule: actTitleVal });
             }
             if (out.length === 0) return null;
 
@@ -467,10 +493,8 @@ async function readNeisRosterFromView(webContents, options = {}) {
             debug: { mode: cfg.mode, nameCol: best.nameCol, noCol: best.noCol, textCol: best.textCol, actTitleCol: best.actTitleCol, dateCol: best.dateCol, dsCols: best.dsCols, colMeta: best.colMeta, allGridDebug: best.allGridDebug },
           };
         }
-        // fastCprOnly(활동일자 순회 중)이고 cpr 앱이 존재하면 느린 3초 DOM 가상스크롤을 생략하고 즉시 반환!
-        if (cfg.fastCprOnly) {
-          return { ok: false, source: 'cpr-empty', students: [], debug: { mode: cfg.mode, allGridDebug } };
-        }
+        // cpr 앱이 존재하지만 학생 행이 아직 없을 때도 디버그 정보 보존
+        return { ok: false, source: 'cpr-empty', students: [], debug: { mode: cfg.mode, allGridDebug } };
       } catch {}
       return null;
     };
@@ -656,7 +680,7 @@ async function readNeisRosterFromView(webContents, options = {}) {
       if (students.length > 0) return { ok: true, source: 'table', students: sortStudents(students) };
     }
 
-    return { ok: false, students: [] };
+    return { ok: false, students: [], debug: (cprRes && cprRes.debug) || null };
   })(${JSON.stringify({ mode, isNugaMode, columnHints, fastCprOnly })})`;
 
   let bestRes = null;
@@ -1690,22 +1714,28 @@ async function selectNeisActivityDateInView(webContents, target = {}) {
 }
 
 /**
- * 4세대 나이스 화면 내 상단 서브탭(예: [누가기록] / [학생부자료기록]) 자동 전환
+ * 4세대 나이스 화면 내 상단 서브탭 / 프로세스 스텝 버튼(예: [동아리활동관리] 스텝 / [누가기록] / [학생부자료기록] / [출결특기사항등록]) 자동 전환
  */
-async function clickNeisSubTabInView(webContents, tabLabel = '누가기록') {
-  const target = String(tabLabel || '').replace(/\s+/g, '').trim();
-  if (!target || !webContents || webContents.isDestroyed()) {
+async function clickNeisSubTabInView(webContents, tabLabel = '누가기록', options = {}) {
+  const { isStepperButton = false } = options || {};
+  const targets = (Array.isArray(tabLabel) ? tabLabel : [tabLabel])
+    .map((s) => String(s || '').replace(/\s+/g, '').trim())
+    .filter(Boolean);
+  if (targets.length === 0 || !webContents || webContents.isDestroyed()) {
     return { ok: false, reason: '대상 탭 이름이 없거나 나이스 탭이 닫혀 있습니다.' };
   }
   const frames = getFramesSafely(webContents);
   if (frames.length === 0) return { ok: false, reason: '나이스 프레임을 찾지 못했습니다.' };
 
-  const script = `((targetText) => {
+  const script = `((cfg) => {
+    const targetList = cfg.targets || [];
+    const isStepper = Boolean(cfg.isStepperButton);
     const clean = (s) => String(s || '').replace(/\\s+/g, '').trim();
     const isVis = (el) => {
       if (!el || !el.getBoundingClientRect) return false;
       const r = el.getBoundingClientRect();
-      if (r.width < 24 || r.height < 16 || r.height > 64) return false;
+      if (r.width < 24 || r.height < 16 || r.height > 76) return false;
+      if (r.right <= 0 || r.bottom <= 0) return false;
       const st = window.getComputedStyle(el);
       return st.display !== 'none' && st.visibility !== 'hidden' && st.opacity !== '0';
     };
@@ -1733,21 +1763,60 @@ async function clickNeisSubTabInView(webContents, tabLabel = '누가기록') {
       'a',
       'li',
       'div[tabindex]',
+      '.cl-group',
+      '.cl-container',
+      '.cl-output',
       'span',
     ];
+    // 스텝 버튼 모드: 같은 가로줄에 '이수시간기준등록' / '동아리활동출결관리'가 있는 Y좌표를 기준선으로 탐지
+    let stepperRowY = -1;
+    if (isStepper) {
+      const peers = Array.from(document.querySelectorAll('.cl-button, .cl-group, .cl-output, button, div, span'));
+      for (const p of peers) {
+        if (!isVis(p)) continue;
+        const pt = clean(p.textContent);
+        if (pt === '이수시간기준등록' || pt === '동아리활동출결관리') {
+          const pr = p.getBoundingClientRect();
+          if (pr.top >= 25 && pr.top <= 280) {
+            stepperRowY = pr.top + pr.height / 2;
+            break;
+          }
+        }
+      }
+    }
+
+    const activeClassRe = /(?:^|[\\s_-])(?:cl-selected|selected|active|is-active|current|on)(?:$|[\\s_-])/i;
     const cands = [];
     for (const sel of selectors) {
       const els = Array.from(document.querySelectorAll(sel));
       for (const el of els) {
         if (!isVis(el)) continue;
         const txt = clean(el.textContent);
-        if (!txt || txt.length > 18) continue;
-        if (txt === targetText) {
-          const r = el.getBoundingClientRect();
-          // 상단 탭 영역(y < 420)에 있는 실제 탭 우선
-          const isTabClass = /tab|cl-tabfolder/i.test((el.className || '') + ' ' + ((el.parentElement && el.parentElement.className) || ''));
-          const alreadyActive = /selected|active|on/i.test(String(el.className || '')) || el.getAttribute('aria-selected') === 'true';
-          const score = (isTabClass ? 500 : 100) + (r.top < 360 ? 200 : 0) - r.width * 0.1;
+        if (!txt || txt.length > 22) continue;
+        const r = el.getBoundingClientRect();
+        const cls = String(el.className || '') + ' ' + String((el.parentElement && el.parentElement.className) || '');
+        if (isStepper) {
+          // 상단 좌측 화면 타이틀('▪ 동아리활동관리')이나 브레드크럼('...동아리활동관리') 제외!
+          if (/title|breadcrumb|navi|path|header-tit/i.test(cls) || /^h[1-6]$/i.test(el.tagName)) continue;
+          if (r.left < 240 || r.top < 30 || r.top > 280) continue;
+        }
+        const isTabClass = /tab|cl-tabfolder|step|cl-button/i.test(cls);
+        const exactIdx = targetList.indexOf(txt);
+        const partialIdx = exactIdx === -1 && isTabClass
+          ? targetList.findIndex((t) => txt.includes(t) || t.includes(txt))
+          : -1;
+        if (exactIdx >= 0 || partialIdx >= 0) {
+          const alreadyActive = isStepper
+            ? (/(?:^|[\\s_-])(?:cl-selected|selected|is-active)(?:$|[\\s_-])/i.test(String(el.className || '')) || el.getAttribute('aria-selected') === 'true')
+            : (activeClassRe.test(String(el.className || '')) || el.getAttribute('aria-selected') === 'true');
+          const matchBonus = exactIdx >= 0 ? (600 - exactIdx * 40) : (250 - partialIdx * 40);
+          const cy = r.top + r.height / 2;
+          const sameStepperRow = isStepper && stepperRowY > 0 && Math.abs(cy - stepperRowY) <= 28;
+          // 스텝 버튼 모드에서는 '이수시간기준등록'과 같은 줄의 우측 카드 버튼 최우선!
+          const stepperBonus = isStepper
+            ? ((sameStepperRow ? 1200 : 0) + (r.width >= 90 && r.height >= 24 ? 350 : 0) + (r.left >= 500 ? 250 : 0))
+            : -r.width * 0.1;
+          const score = matchBonus + (isTabClass ? 500 : 100) + (r.top < 360 ? 200 : 0) + stepperBonus;
           cands.push({ el, score, alreadyActive });
         }
       }
@@ -1763,7 +1832,7 @@ async function clickNeisSubTabInView(webContents, tabLabel = '누가기록') {
       best.el.dispatchEvent(new MouseEvent('click', { ...common, buttons: 0 }));
     }
     return { found: true, alreadyActive: best.alreadyActive, clickPt: toViewport(best.el) };
-  })(${JSON.stringify(target)})`;
+  })(${JSON.stringify({ targets, isStepperButton })})`;
 
   for (const frame of frames) {
     const res = await execInFrame(frame, script, 2000);
@@ -1873,10 +1942,10 @@ async function probeNeisCurrentScreenInView(webContents) {
       }
     } catch {}
 
-    // 2차 인증 / 본인인증 / 공동인증서 / 비밀번호 재확인 모달 감지
+    // 2차 인증 / 본인인증 / 공동인증서 / 간편인증 / 비밀번호 재확인 모달 감지
     let needsSecondAuth = false;
     try {
-      const authRe = /2차\s*인증|추가\s*인증|본인\s*인증|간편\s*인증|공동인증서|금융인증서|디지털원패스|인증서\s*선택|인증서\s*암호|전자서명|인증번호\s*입력|교원\s*인증/;
+      const authRe = /2차\\s*인증|추가\\s*인증|본인\\s*인증|본인\\s*확인|간편\\s*인증|모바일\\s*인증|보안\\s*인증|공동인증서|금융인증서|교육부인증|EPKI|GPKI|디지털원패스|인증서\\s*(?:선택|암호|로그인)|인증\\s*수단|전자서명|인증번호\\s*입력|교원\\s*인증/i;
       const dialogs = Array.from(document.querySelectorAll('.cl-dialog, [role="dialog"], .modal, .popup, .layer_pop, [class*="auth"], [class*="cert"]')).filter(isVis);
       for (const dlg of dialogs) {
         const txt = clean(dlg.textContent).slice(0, 600);
@@ -1914,19 +1983,26 @@ async function probeNeisCurrentScreenInView(webContents) {
 }
 
 /**
- * 4세대 나이스 화면의 [조회] 버튼 자동 클릭
+ * 4세대 나이스 활성 화면의 필수 조회 조건(미선택 콤보박스) 자동 선택 + [조회] 버튼 클릭
  */
-async function clickNeisSearchButtonInView(webContents) {
+async function clickNeisSearchButtonInView(webContents, options = {}) {
+  const {
+    preferredSubject = '',
+    forcePickAll = false,
+    allowAutoPickCombo = true,
+  } = options || {};
   if (!webContents || webContents.isDestroyed()) return { ok: false };
   const frames = getFramesSafely(webContents);
   if (frames.length === 0) return { ok: false };
 
-  const script = `(() => {
+  const script = `(async (cfg) => {
     const clean = (s) => String(s || '').replace(/\\s+/g, '').trim();
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     const isVis = (el) => {
       if (!el || !el.getBoundingClientRect) return false;
       const r = el.getBoundingClientRect();
-      if (r.width < 28 || r.height < 18 || r.height > 60) return false;
+      if (r.width < 24 || r.height < 16 || r.height > 64) return false;
+      if (r.right <= 0 || r.bottom <= 0) return false;
       const st = window.getComputedStyle(el);
       return st.display !== 'none' && st.visibility !== 'hidden' && st.opacity !== '0';
     };
@@ -1945,33 +2021,157 @@ async function clickNeisSearchButtonInView(webContents) {
       } catch {}
       return { vx, vy };
     };
+    const isCprCtrlVisible = (ctrl, appInst) => {
+      try {
+        let cur = ctrl;
+        let curApp = appInst || (typeof ctrl.getAppInstance === 'function' ? ctrl.getAppInstance() : null);
+        let guard = 0;
+        while (cur && guard++ < 40) {
+          if (cur.visible === false) return false;
+          const parent = typeof cur.getParent === 'function' ? cur.getParent() : null;
+          if (parent && (parent.type === 'tabfolder' || parent.type === 'mdifolder') && typeof parent.getSelectedTabItem === 'function') {
+            const selItem = parent.getSelectedTabItem();
+            if (selItem && selItem.content && selItem.content !== cur) return false;
+          }
+          if (!parent && curApp && typeof curApp.getHost === 'function') {
+            const host = curApp.getHost();
+            if (host && host !== cur) {
+              cur = host;
+              curApp = typeof host.getAppInstance === 'function' ? host.getAppInstance() : null;
+              continue;
+            }
+          }
+          cur = parent;
+        }
+        if (typeof ctrl.getActualRect === 'function') {
+          const r = ctrl.getActualRect();
+          if (r && (r.width <= 12 || r.height <= 12)) return false;
+        }
+        const domEl = (typeof ctrl.getElement === 'function' ? ctrl.getElement() : null)
+          || (ctrl.id ? document.getElementById(ctrl.id) : null);
+        if (domEl && domEl.getBoundingClientRect) {
+          const dr = domEl.getBoundingClientRect();
+          if (dr.width <= 12 || dr.height <= 12) return false;
+        }
+      } catch {}
+      return true;
+    };
 
+    const pickedCombos = [];
+    const cprButtons = [];
+
+    // 1) eXBuilder6 (cpr) 활성 화면 상단 조회 조건 콤보박스 중 미선택 항목('선택' / 빈값) 자동 선택
+    try {
+      const plat = window.cpr && window.cpr.core && window.cpr.core.Platform && window.cpr.core.Platform.INSTANCE;
+      if (plat && typeof plat.getAllRunningAppInstances === 'function') {
+        const combos = [];
+        for (const app of (plat.getAllRunningAppInstances() || [])) {
+          const cont = typeof app.getContainer === 'function' ? app.getContainer() : null;
+          if (!cont || typeof cont.getAllRecursiveChildren !== 'function') continue;
+          for (const ctrl of (cont.getAllRecursiveChildren() || [])) {
+            if (!ctrl || !isCprCtrlVisible(ctrl, app)) continue;
+            if (ctrl.enabled === false || ctrl.readOnly === true) continue;
+            const domEl = (typeof ctrl.getElement === 'function' ? ctrl.getElement() : null)
+              || (ctrl.id ? document.getElementById(ctrl.id) : null);
+            const rect = domEl && domEl.getBoundingClientRect
+              ? domEl.getBoundingClientRect()
+              : (typeof ctrl.getActualRect === 'function' ? ctrl.getActualRect() : null);
+            if (!rect || rect.top > 480) continue;
+
+            if (ctrl.type === 'combobox' && rect.top < 420) {
+              combos.push({ ctrl, rect });
+            } else if (ctrl.type === 'button') {
+              const lbl = clean(ctrl.value || ctrl.text || (domEl ? domEl.textContent : ''));
+              if (/^(?:조회|검색)(?:\\(.*\\))?$/.test(lbl)) {
+                const isExact = lbl === '조회';
+                const score = (isExact ? 600 : 200) + (rect.left > 240 ? 200 : 50) + (rect.top < 360 ? 150 : 0) - rect.top * 0.2;
+                cprButtons.push({ ctrl, domEl, rect, score, lbl });
+              }
+            }
+          }
+        }
+
+        // 좌→우, 상→하 순으로 미선택 콤보 자동 채우기 (담임 1개 학급 화면에서는 학년/반 오선택 방지를 위해 건너뜀!)
+        if (cfg.allowAutoPickCombo) {
+          combos.sort((a, b) => (Math.abs(a.rect.top - b.rect.top) > 18 ? a.rect.top - b.rect.top : a.rect.left - b.rect.left));
+          const prefSubj = clean(cfg.preferredSubject || '');
+          for (const { ctrl } of combos) {
+            try {
+              const curVal = clean(ctrl.value);
+              const selItems = typeof ctrl.getSelection === 'function' ? (ctrl.getSelection() || []) : [];
+              const curLbl = selItems[0] ? clean(selItems[0].label || selItems[0].text || '') : '';
+              const isPlaceholder = !curVal
+                || /^-?선택-?$/.test(curLbl)
+                || (cfg.forcePickAll && /^-?전체-?$/.test(curLbl));
+              if (!isPlaceholder) continue;
+
+              const items = typeof ctrl.getItems === 'function' ? (ctrl.getItems() || []) : [];
+              const realItems = items.filter((it) => {
+                const v = clean(it && it.value);
+                const l = clean((it && (it.label || it.text)) || '');
+                if (!v) return false;
+                if (/^-?(?:선택|전체)-?$/.test(l)) return false;
+                return true;
+              });
+              if (realItems.length === 0) continue;
+
+              let targetItem = realItems[0];
+              if (prefSubj) {
+                const matched = realItems.find((it) => clean((it && (it.label || it.text)) || '').includes(prefSubj));
+                if (matched) targetItem = matched;
+              }
+              const realIdx = items.indexOf(targetItem);
+              if (typeof ctrl.selectItem === 'function' && realIdx >= 0) {
+                ctrl.selectItem(realIdx);
+              } else {
+                ctrl.value = targetItem.value;
+              }
+              if (typeof ctrl.redraw === 'function') ctrl.redraw();
+              pickedCombos.push(clean(targetItem.label || targetItem.value));
+              await wait(280);
+            } catch {}
+          }
+        }
+      }
+    } catch {}
+
+    // 2) 활성 cpr [조회] 버튼 최우선 클릭 (배경 MDI 탭의 학교일지 조회 버튼 오클릭 방지!)
+    if (cprButtons.length > 0) {
+      cprButtons.sort((a, b) => b.score - a.score);
+      const best = cprButtons[0];
+      if (best.domEl && isVis(best.domEl)) {
+        return { found: true, method: 'cpr-dom-pt', clickPt: toViewport(best.domEl), pickedCombos };
+      }
+      if (typeof best.ctrl.click === 'function') {
+        try {
+          best.ctrl.click();
+          return { found: true, method: 'cpr-click', clickPt: null, pickedCombos };
+        } catch {}
+      }
+    }
+
+    // 3) DOM 폴백: 현재 보이는 [조회] 버튼 탐색
     const cands = [];
     const els = Array.from(document.querySelectorAll('.cl-button, button, a, div[role="button"]'));
     for (const el of els) {
       if (!isVis(el) || el.disabled || /disabled/i.test(String(el.className || ''))) continue;
-      if (clean(el.textContent) !== '조회') continue;
+      const txt = clean(el.textContent);
+      if (!/^(?:조회|검색)$/.test(txt)) continue;
       const r = el.getBoundingClientRect();
-      if (r.top > 560 || r.right <= 0 || r.bottom <= 0) continue;
-      const score = (r.left > 260 ? 200 : 50) + (r.top < 360 ? 150 : 0) - r.top * 0.2;
+      if (r.top > 560) continue;
+      const score = (txt === '조회' ? 400 : 100) + (r.left > 240 ? 200 : 50) + (r.top < 360 ? 150 : 0) - r.top * 0.2;
       cands.push({ el, score });
     }
-    if (cands.length === 0) return { found: false };
+    if (cands.length === 0) return { found: false, pickedCombos };
     cands.sort((a, b) => b.score - a.score);
-    const best = cands[0].el;
-    const r = best.getBoundingClientRect();
-    const common = { bubbles: true, cancelable: true, view: window, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, button: 0, buttons: 1 };
-    best.dispatchEvent(new MouseEvent('mousedown', common));
-    best.dispatchEvent(new MouseEvent('mouseup', { ...common, buttons: 0 }));
-    best.dispatchEvent(new MouseEvent('click', { ...common, buttons: 0 }));
-    return { found: true, clickPt: toViewport(best) };
-  })()`;
+    return { found: true, method: 'dom-pt', clickPt: toViewport(cands[0].el), pickedCombos };
+  })(${JSON.stringify({ preferredSubject, forcePickAll, allowAutoPickCombo })})`;
 
   for (const frame of frames) {
-    const res = await execInFrame(frame, script, 1500);
+    const res = await execInFrame(frame, script, 3500);
     if (res && res.found) {
       if (res.clickPt) await sendTrustedClick(webContents, res.clickPt.vx, res.clickPt.vy);
-      await sleep(700);
+      await sleep(750);
       const alertCheck = await checkAndDismissNeisAlertInView(webContents, { dismissOnPermission: true });
       if (alertCheck && alertCheck.permissionError) {
         return { ok: false, permissionError: true, reason: alertCheck.text || '자료권한이 존재하지 않습니다. [CM000]' };
@@ -1979,7 +2179,7 @@ async function clickNeisSearchButtonInView(webContents) {
       if (alertCheck && alertCheck.requiredFieldError) {
         return { ok: false, requiredFieldError: true, reason: alertCheck.text || '필수 입력 항목 로딩 중' };
       }
-      return { ok: true };
+      return { ok: true, method: res.method, pickedCombos: res.pickedCombos || [] };
     }
   }
   return { ok: false };
@@ -2059,6 +2259,378 @@ async function checkAndDismissNeisAlertInView(webContents, { dismissOnPermission
   return { found: false, permissionError: false, requiredFieldError: false, text: '' };
 }
 
+/**
+ * 4세대 나이스 활성 화면 상단의 부서명(동아리)·반·과목·강의실 드롭다운(ComboBox) 목록 읽기
+ */
+async function readNeisFilterGroupsInView(webContents) {
+  if (!webContents || webContents.isDestroyed()) return { ok: false, groups: [] };
+  const frames = getFramesSafely(webContents);
+  if (frames.length === 0) return { ok: false, groups: [] };
+
+  const script = `(() => {
+    const clean = (s) => String(s || '').replace(/\\s+/g, ' ').trim();
+    const isCprCtrlVisible = (ctrl, appInst) => {
+      try {
+        let cur = ctrl;
+        let curApp = appInst || (typeof ctrl.getAppInstance === 'function' ? ctrl.getAppInstance() : null);
+        let guard = 0;
+        while (cur && guard++ < 40) {
+          if (cur.visible === false) return false;
+          const parent = typeof cur.getParent === 'function' ? cur.getParent() : null;
+          if (parent && (parent.type === 'tabfolder' || parent.type === 'mdifolder') && typeof parent.getSelectedTabItem === 'function') {
+            const selItem = parent.getSelectedTabItem();
+            if (selItem && selItem.content && selItem.content !== cur) return false;
+          }
+          if (!parent && curApp && typeof curApp.getHost === 'function') {
+            const host = curApp.getHost();
+            if (host && host !== cur) {
+              cur = host;
+              curApp = typeof host.getAppInstance === 'function' ? host.getAppInstance() : null;
+              continue;
+            }
+          }
+          cur = parent;
+        }
+        if (typeof ctrl.getActualRect === 'function') {
+          const r = ctrl.getActualRect();
+          if (r && (r.width <= 12 || r.height <= 12)) return false;
+        }
+        const domEl = (typeof ctrl.getElement === 'function' ? ctrl.getElement() : null)
+          || (ctrl.id ? document.getElementById(ctrl.id) : null);
+        if (domEl && domEl.getBoundingClientRect) {
+          const dr = domEl.getBoundingClientRect();
+          if (dr.width <= 12 || dr.height <= 12) return false;
+        }
+      } catch {}
+      return true;
+    };
+
+    const labels = [];
+    try {
+      const lblEls = Array.from(document.querySelectorAll('.cl-output, label, span, th'));
+      for (const el of lblEls) {
+        if (!el || !el.getBoundingClientRect) continue;
+        const r = el.getBoundingClientRect();
+        if (r.width < 10 || r.width > 160 || r.height < 10 || r.height > 48 || r.top > 440) continue;
+        const st = window.getComputedStyle(el);
+        if (st.display === 'none' || st.visibility === 'hidden' || st.opacity === '0') continue;
+        const t = clean(el.textContent).replace(/^(?:필수\\s*입력|\\*)+/g, '').trim();
+        if (!t || t.length > 16) continue;
+        labels.push({ text: t, left: r.left, right: r.right, cy: r.top + r.height / 2 });
+      }
+    } catch {}
+
+    const findLeftLabel = (rect) => {
+      if (!rect) return '';
+      const cy = rect.top + rect.height / 2;
+      let best = '';
+      let bestDist = 9999;
+      for (const l of labels) {
+        if (Math.abs(l.cy - cy) > 22) continue;
+        const dist = rect.left - l.right;
+        if (dist >= -10 && dist <= 130 && dist < bestDist) {
+          bestDist = dist;
+          best = l.text;
+        }
+      }
+      return best;
+    };
+
+    const rawCombos = [];
+    try {
+      const plat = window.cpr && window.cpr.core && window.cpr.core.Platform && window.cpr.core.Platform.INSTANCE;
+      if (plat && typeof plat.getAllRunningAppInstances === 'function') {
+        for (const app of (plat.getAllRunningAppInstances() || [])) {
+          const cont = typeof app.getContainer === 'function' ? app.getContainer() : null;
+          if (!cont || typeof cont.getAllRecursiveChildren !== 'function') continue;
+          for (const ctrl of (cont.getAllRecursiveChildren() || [])) {
+            if (!ctrl || ctrl.type !== 'combobox' || !isCprCtrlVisible(ctrl, app)) continue;
+            if (ctrl.enabled === false || ctrl.readOnly === true) continue;
+            const domEl = (typeof ctrl.getElement === 'function' ? ctrl.getElement() : null)
+              || (ctrl.id ? document.getElementById(ctrl.id) : null);
+            const rect = domEl && domEl.getBoundingClientRect
+              ? domEl.getBoundingClientRect()
+              : (typeof ctrl.getActualRect === 'function' ? ctrl.getActualRect() : null);
+            if (!rect || rect.top > 420) continue;
+
+            const items = typeof ctrl.getItems === 'function' ? (ctrl.getItems() || []) : [];
+            const realItems = [];
+            for (const it of items) {
+              const val = String((it && it.value) ?? '').trim();
+              const lbl = clean((it && (it.label || it.text)) || val);
+              if (!val || !lbl) continue;
+              if (/^-?\\s*(?:선택|전체)\\s*-?$/.test(lbl)) continue;
+              realItems.push({ value: val, label: lbl });
+            }
+            if (realItems.length === 0) continue;
+
+            const comboLabel = findLeftLabel(rect) || clean(ctrl.fieldLabel || '');
+            const isMetaCombo = /학년도|학기|구분|기준|정렬|상태|출력|보기/.test(comboLabel)
+              || realItems.every((x) => /^20\\d{2}$/.test(x.label) || /^[12]학기$/.test(x.label));
+            if (isMetaCombo) continue;
+
+            const sel = typeof ctrl.getSelection === 'function' ? (ctrl.getSelection() || []) : [];
+            const currentValue = String((sel[0] && sel[0].value) ?? ctrl.value ?? '').trim();
+            const currentLabel = clean((sel[0] && (sel[0].label || sel[0].text)) || '');
+            const isTargetLabel = /부서명|동아리|부서|강의실|과목|교과|학급|반|학년/.test(comboLabel);
+
+            if (realItems.length >= 2 || isTargetLabel) {
+              rawCombos.push({
+                top: rect.top,
+                left: rect.left,
+                comboLabel: comboLabel || '선택 항목',
+                currentValue,
+                currentLabel,
+                items: realItems,
+                priority: /부서명|동아리|부서/.test(comboLabel) ? 300
+                  : /강의실|학급|반/.test(comboLabel) ? 260
+                    : /과목|교과/.test(comboLabel) ? 220
+                      : /학년/.test(comboLabel) ? 140
+                        : 100,
+              });
+            }
+          }
+        }
+      }
+    } catch {}
+
+    rawCombos.sort((a, b) => (Math.abs(a.top - b.top) > 18 ? a.top - b.top : a.left - b.left));
+    const groups = rawCombos.map((c, idx) => ({
+      comboIndex: idx,
+      comboLabel: c.comboLabel,
+      currentValue: c.currentValue,
+      currentLabel: c.currentLabel,
+      priority: c.priority,
+      items: c.items,
+    }));
+    return { ok: groups.length > 0, groups };
+  })()`;
+
+  for (const frame of frames) {
+    const res = await execInFrame(frame, script, 1800);
+    if (res && res.ok && Array.isArray(res.groups) && res.groups.length > 0) {
+      return res;
+    }
+  }
+  return { ok: false, groups: [] };
+}
+
+/**
+ * 4세대 나이스 활성 화면 상단의 특정 부서명/반/과목/강의실 콤보박스 항목 선택 + [조회] 자동 클릭
+ */
+async function selectNeisFilterGroupInView(webContents, target = {}) {
+  if (!webContents || webContents.isDestroyed()) return { ok: false, reason: '열려 있는 나이스 탭이 없습니다.' };
+  const targetVal = String((target && target.value) || '').trim();
+  const targetLbl = String((target && target.label) || '').trim();
+  const targetComboLbl = String((target && target.comboLabel) || '').replace(/^(?:필수\s*입력|\*)+/g, '').trim();
+  if (!targetVal && !targetLbl) return { ok: false, reason: '선택할 항목이 비어 있습니다.' };
+
+  const frames = getFramesSafely(webContents);
+  if (frames.length === 0) return { ok: false, reason: '나이스 프레임을 찾지 못했습니다.' };
+
+  const readRosterSig = async () => {
+    const sigScript = `(() => {
+      try {
+        const plat = window.cpr && window.cpr.core && window.cpr.core.Platform && window.cpr.core.Platform.INSTANCE;
+        if (!plat || typeof plat.getAllRunningAppInstances !== 'function') return '';
+        const parts = [];
+        for (const app of (plat.getAllRunningAppInstances() || [])) {
+          const cont = typeof app.getContainer === 'function' ? app.getContainer() : null;
+          if (!cont || typeof cont.getAllRecursiveChildren !== 'function') continue;
+          for (const ctrl of (cont.getAllRecursiveChildren() || [])) {
+            if (!ctrl || ctrl.type !== 'grid' || ctrl.visible === false) continue;
+            const ds = ctrl.dataSet || (typeof ctrl.getDataSet === 'function' ? ctrl.getDataSet() : null);
+            if (!ds || typeof ds.getRowCount !== 'function' || ds.getRowCount() <= 0) continue;
+            let cols = [];
+            try { cols = ds.getColumnNames() || []; } catch {}
+            const nmCol = cols.find((c) => /stuFlnm|stdntNm/i.test(c));
+            if (!nmCol) continue;
+            const r0 = ds.getRowData(0) || {};
+            const rLast = ds.getRowData(ds.getRowCount() - 1) || {};
+            parts.push(ds.getRowCount() + ':' + String(r0[nmCol] || '') + ':' + String(rLast[nmCol] || ''));
+          }
+        }
+        return parts.join('|');
+      } catch { return ''; }
+    })()`;
+    const out = [];
+    for (const f of frames) {
+      const s = await execInFrame(f, sigScript, 800);
+      if (s) out.push(s);
+    }
+    return out.join('||');
+  };
+
+  const beforeSig = await readRosterSig();
+
+  const script = `(async (cfg) => {
+    const clean = (s) => String(s || '').replace(/\\s+/g, ' ').trim();
+    const cleanLbl = (s) => clean(s).replace(/^(?:필수\\s*입력|\\*)+/g, '').trim();
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const isCprCtrlVisible = (ctrl, appInst) => {
+      try {
+        let cur = ctrl;
+        let curApp = appInst || (typeof ctrl.getAppInstance === 'function' ? ctrl.getAppInstance() : null);
+        let guard = 0;
+        while (cur && guard++ < 40) {
+          if (cur.visible === false) return false;
+          const parent = typeof cur.getParent === 'function' ? cur.getParent() : null;
+          if (parent && (parent.type === 'tabfolder' || parent.type === 'mdifolder') && typeof parent.getSelectedTabItem === 'function') {
+            const selItem = parent.getSelectedTabItem();
+            if (selItem && selItem.content && selItem.content !== cur) return false;
+          }
+          if (!parent && curApp && typeof curApp.getHost === 'function') {
+            const host = curApp.getHost();
+            if (host && host !== cur) {
+              cur = host;
+              curApp = typeof host.getAppInstance === 'function' ? host.getAppInstance() : null;
+              continue;
+            }
+          }
+          cur = parent;
+        }
+        if (typeof ctrl.getActualRect === 'function') {
+          const r = ctrl.getActualRect();
+          if (r && (r.width <= 12 || r.height <= 12)) return false;
+        }
+      } catch {}
+      return true;
+    };
+
+    const labels = [];
+    try {
+      const lblEls = Array.from(document.querySelectorAll('.cl-output, label, span, th'));
+      for (const el of lblEls) {
+        if (!el || !el.getBoundingClientRect) continue;
+        const r = el.getBoundingClientRect();
+        if (r.width < 10 || r.width > 160 || r.height < 10 || r.height > 48 || r.top > 440) continue;
+        const st = window.getComputedStyle(el);
+        if (st.display === 'none' || st.visibility === 'hidden' || st.opacity === '0') continue;
+        const t = cleanLbl(el.textContent);
+        if (!t || t.length > 16) continue;
+        labels.push({ text: t, left: r.left, right: r.right, cy: r.top + r.height / 2 });
+      }
+    } catch {}
+
+    const findLeftLabel = (rect) => {
+      if (!rect) return '';
+      const cy = rect.top + rect.height / 2;
+      let best = '';
+      let bestDist = 9999;
+      for (const l of labels) {
+        if (Math.abs(l.cy - cy) > 22) continue;
+        const dist = rect.left - l.right;
+        if (dist >= -10 && dist <= 130 && dist < bestDist) {
+          bestDist = dist;
+          best = l.text;
+        }
+      }
+      return best;
+    };
+
+    try {
+      const plat = window.cpr && window.cpr.core && window.cpr.core.Platform && window.cpr.core.Platform.INSTANCE;
+      if (!plat || typeof plat.getAllRunningAppInstances !== 'function') return { ok: false };
+
+      const candidates = [];
+      for (const app of (plat.getAllRunningAppInstances() || [])) {
+        const cont = typeof app.getContainer === 'function' ? app.getContainer() : null;
+        if (!cont || typeof cont.getAllRecursiveChildren !== 'function') continue;
+        for (const ctrl of (cont.getAllRecursiveChildren() || [])) {
+          if (!ctrl || ctrl.type !== 'combobox' || !isCprCtrlVisible(ctrl, app)) continue;
+          if (ctrl.enabled === false || ctrl.readOnly === true) continue;
+          const domEl = (typeof ctrl.getElement === 'function' ? ctrl.getElement() : null)
+            || (ctrl.id ? document.getElementById(ctrl.id) : null);
+          const rect = domEl && domEl.getBoundingClientRect
+            ? domEl.getBoundingClientRect()
+            : (typeof ctrl.getActualRect === 'function' ? ctrl.getActualRect() : null);
+          if (!rect || rect.top > 440) continue;
+
+          const cLbl = findLeftLabel(rect) || cleanLbl(ctrl.fieldLabel || '');
+          // 학년도·학기·구분 같은 메타 콤보는 절대 오선택하지 않음!
+          if (/학년도|학기|구분|기준|정렬|상태/.test(cLbl)) continue;
+
+          const items = typeof ctrl.getItems === 'function' ? (ctrl.getItems() || []) : [];
+          let matchIdx = -1;
+          for (let i = 0; i < items.length; i++) {
+            const it = items[i];
+            const v = String((it && it.value) ?? '').trim();
+            const l = clean((it && (it.label || it.text)) || v);
+            if ((cfg.targetVal && v === cfg.targetVal) || (cfg.targetLbl && l === cfg.targetLbl)) {
+              matchIdx = i;
+              break;
+            }
+          }
+          if (matchIdx < 0) continue;
+
+          const labelExact = Boolean(cfg.targetComboLbl && cLbl && cLbl === cfg.targetComboLbl);
+          const labelPartial = Boolean(cfg.targetComboLbl && cLbl && (cLbl.includes(cfg.targetComboLbl) || cfg.targetComboLbl.includes(cLbl)));
+          // targetComboLbl(예: '강의실', '부서명')이 지정돼 있으면 다른 라벨(예: '학년')은 제외!
+          if (cfg.targetComboLbl && !labelExact && !labelPartial) continue;
+
+          const score = (labelExact ? 1000 : labelPartial ? 600 : 100) + rect.left * 0.1;
+          candidates.push({ ctrl, items, matchIdx, cLbl, score });
+        }
+      }
+
+      if (candidates.length > 0) {
+        candidates.sort((a, b) => b.score - a.score);
+        const best = candidates[0];
+        const matchedItem = best.items[best.matchIdx];
+        const curVal = String(best.ctrl.value ?? '').trim();
+        const nextVal = String((matchedItem && matchedItem.value) ?? '').trim();
+        const already = curVal === nextVal;
+        if (!already) {
+          if (typeof best.ctrl.selectItem === 'function') {
+            best.ctrl.selectItem(best.matchIdx, true);
+          } else {
+            best.ctrl.value = matchedItem.value;
+          }
+          if (typeof best.ctrl.redraw === 'function') best.ctrl.redraw();
+          await wait(380);
+        }
+        return {
+          ok: true,
+          already,
+          comboLabel: best.cLbl,
+          selectedValue: nextVal,
+          selectedLabel: clean((matchedItem && (matchedItem.label || matchedItem.text)) || ''),
+        };
+      }
+    } catch {}
+    return { ok: false };
+  })(${JSON.stringify({ targetVal, targetLbl, targetComboLbl })})`;
+
+  for (const frame of frames) {
+    const res = await execInFrame(frame, script, 2500);
+    if (res && res.ok) {
+      const searchRes = await clickNeisSearchButtonInView(webContents, { forcePickAll: false, allowAutoPickCombo: false });
+      if (searchRes && searchRes.permissionError) {
+        return { ok: false, permissionError: true, reason: searchRes.reason };
+      }
+      // 이전 반/강의실의 명렬이 새 반/강의실 명렬로 바뀔 때까지 최대 2.4초 대기!
+      if (!res.already && beforeSig) {
+        const t0 = Date.now();
+        while (Date.now() - t0 < 2400) {
+          await sleep(220);
+          const nowSig = await readRosterSig();
+          if (nowSig && nowSig !== beforeSig) break;
+        }
+      } else {
+        await sleep(500);
+      }
+      return {
+        ok: true,
+        already: Boolean(res.already),
+        comboLabel: res.comboLabel,
+        selectedValue: res.selectedValue,
+        selectedLabel: res.selectedLabel,
+      };
+    }
+  }
+  return { ok: false, reason: `나이스 화면에서 '${targetLbl || targetVal}' 항목을 찾지 못했습니다.` };
+}
+
 module.exports = {
   readNeisRosterFromView,
   fillSingleNeisStudentInView,
@@ -2068,4 +2640,6 @@ module.exports = {
   probeNeisCurrentScreenInView,
   clickNeisSearchButtonInView,
   checkAndDismissNeisAlertInView,
+  readNeisFilterGroupsInView,
+  selectNeisFilterGroupInView,
 };

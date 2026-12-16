@@ -45,29 +45,33 @@ function sleep(ms) {
 }
 
 /**
- * 로그인 유지 & 2차인증 자동 연장 체크 (초경량 Reflow-free 버전)
+ * 로그인 유지 & 2차인증 자동 연장 체크 (초경량 Reflow-free + 4세대 나이스 헤더 지원)
  */
 async function runKeepAliveCheck(webContents, options = {}) {
   const {
     thresholdMinutes = 15,
+    secondAuthThresholdMinutes = 10,
     autoConfirmDialog = true,
     forceFallback = false,
   } = options;
 
   const frames = getFramesSafely(webContents);
   if (frames.length === 0) {
-    return { extended: false, reason: '', remainingSeconds: null, sawTimer: false };
+    return { extended: false, reason: '', remainingSeconds: null, secondAuthSeconds: null, sawTimer: false };
   }
 
   let extended = false;
   let extendReason = '';
   let minRemainingSeconds = null;
+  let minSecondAuthSeconds = null;
   let sawTimer = false;
 
-  const script = `(() => {
+  const script = `(async () => {
     const thresholdSec = ${Math.max(1, Number(thresholdMinutes) || 15)} * 60;
+    const secondAuthThresholdSec = ${Math.max(1, Number(secondAuthThresholdMinutes) || 10)} * 60;
     const autoConfirm = ${Boolean(autoConfirmDialog)};
     const forceFallback = ${Boolean(forceFallback)};
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
     const isVisible = (el) => {
       if (!el || !el.getBoundingClientRect) return false;
@@ -82,9 +86,28 @@ async function runKeepAliveCheck(webContents, options = {}) {
       return String(raw).replace(/\\s+/g, ' ').trim();
     };
 
-    // 1) 이미 떠 있는 연장 / 2차인증 확인창 자동 클릭
-    if (autoConfirm) {
-      const dialogKeywords = ['연장하시겠습니까', '로그인 연장', '접속을 연장', '세션을 연장', '2차인증', '인증시간', '자동 로그아웃', '로그아웃 예정'];
+    const triggerElClick = (el) => {
+      if (!el) return;
+      const target = el.closest('button, a, [role="button"], .cl-button, [onclick]') || el;
+      const r = target.getBoundingClientRect();
+      const common = {
+        bubbles: true,
+        cancelable: true,
+        view: window,
+        clientX: Math.round(r.left + r.width / 2),
+        clientY: Math.round(r.top + r.height / 2),
+        button: 0,
+        buttons: 1,
+      };
+      target.dispatchEvent(new MouseEvent('mousedown', common));
+      target.dispatchEvent(new MouseEvent('mouseup', { ...common, buttons: 0 }));
+      if (typeof target.click === 'function') target.click();
+      else target.dispatchEvent(new MouseEvent('click', { ...common, buttons: 0 }));
+    };
+
+    const tryAutoConfirmDialog = () => {
+      if (!autoConfirm) return null;
+      const dialogKeywords = ['연장하시겠습니까', '로그인 연장', '접속을 연장', '세션을 연장', '2차인증', '2차 인증', '인증시간', '자동 로그아웃', '로그아웃 예정'];
       const modals = document.querySelectorAll('[role="dialog"], [role="alertdialog"], .modal, .layer_pop, .cl-dialog, [id*="popup" i], [id*="dialog" i]');
       const modalLimit = Math.min(modals.length, 40);
       for (let i = 0; i < modalLimit; i++) {
@@ -99,49 +122,114 @@ async function runKeepAliveCheck(webContents, options = {}) {
           const b = btns[j];
           const lbl = getFastLabel(b);
           if (/^(예|연장|시간연장|접속연장|확인|계속|연장하기)$/i.test(lbl) && isVisible(b)) {
-            b.click();
-            return { extended: true, reason: '확인창 자동 클릭 (' + lbl + ')', remainingSeconds: null, sawTimer: true };
+            triggerElClick(b);
+            return lbl;
           }
         }
       }
+      return null;
+    };
+
+    // 1) 이미 떠 있는 연장 / 2차인증 확인창 자동 클릭
+    const confirmedLbl = tryAutoConfirmDialog();
+    if (confirmedLbl) {
+      return { extended: true, reason: '확인창 자동 클릭 (' + confirmedLbl + ')', remainingSeconds: null, secondAuthSeconds: null, sawTimer: true };
     }
 
-    // 2) 타이머 표시 탐색 (span/div 전체 스캔 금지 → 타이머·상단 영역만 제한 탐색)
-    let minSec = null;
+    // 2) 로그인 잔여시간 & 2차인증 잔여시간 각각 정확 탐색 (4세대 나이스 .cl-output/.cl-button/.cl-text 포함!)
+    let loginSec = null;
+    let loginEl = null;
+    let secondAuthSec = null;
+    let secondAuthEl = null;
     let sawTimer = false;
-    const timerRegexes = [
-      /(?:남은\\s*시간|인증\\s*시간|2차\\s*인증|접속\\s*시간|자동\\s*로그아웃)?\\s*(\\d{1,2})\\s*:\\s*(\\d{2})/,
-      /(\\d{1,2})\\s*분\\s*(\\d{1,2})\\s*초/,
-    ];
+
+    const parseTimeSec = (txt) => {
+      const mKor = txt.match(/(\\d{1,2})\\s*분\\s*(\\d{1,2})\\s*초/);
+      if (mKor) {
+        const mins = parseInt(mKor[1], 10);
+        const secs = parseInt(mKor[2], 10);
+        if (mins >= 0 && mins <= 180 && secs >= 0 && secs < 60) return mins * 60 + secs;
+      }
+      const mCol = txt.match(/(?:^|[^\\d])(\\d{1,2})\\s*:\\s*(\\d{2})(?:$|[^\\d])/);
+      if (mCol) {
+        const mins = parseInt(mCol[1], 10);
+        const secs = parseInt(mCol[2], 10);
+        if (mins >= 0 && mins <= 180 && secs >= 0 && secs < 60) return mins * 60 + secs;
+      }
+      return null;
+    };
 
     const timerNodes = document.querySelectorAll(
-      '[id*="time" i], [class*="time" i], [id*="timer" i], [class*="timer" i], [id*="session" i], [class*="session" i], [id*="remain" i], [class*="remain" i], header span, .header span, .gnb span, .util span, .top span'
+      '[id*="time" i], [class*="time" i], [id*="timer" i], [class*="timer" i], [id*="session" i], [class*="session" i], [id*="remain" i], [class*="remain" i], .cl-output, .cl-button, .cl-text, header span, header a, header button, .header span, .gnb span, .util span, .top span'
     );
-    const timerLimit = Math.min(timerNodes.length, 180);
+    const timerLimit = Math.min(timerNodes.length, 450);
     for (let i = 0; i < timerLimit; i++) {
       const el = timerNodes[i];
-      const txt = (el.textContent || '').trim();
+      if (el.children && el.children.length > 3) continue;
+      const txt = (el.textContent || '').replace(/\\s+/g, ' ').trim();
       if (!txt || txt.length > 48) continue;
-      for (const re of timerRegexes) {
-        const m = txt.match(re);
-        if (m) {
-          const mins = parseInt(m[1], 10);
-          const secs = parseInt(m[2], 10);
-          if (mins >= 0 && mins <= 180 && secs >= 0 && secs < 60 && isVisible(el)) {
-            const total = mins * 60 + secs;
-            sawTimer = true;
-            if (minSec === null || total < minSec) minSec = total;
+      if (!/(?:\\d{1,2}\\s*분\\s*\\d{1,2}\\s*초|\\d{1,2}\\s*:\\s*\\d{2})/.test(txt)) continue;
+      if (!isVisible(el)) continue;
+      const r = el.getBoundingClientRect();
+      // 상단 헤더 영역(y <= 150)에 있는 실제 세션 타이머만 채택 (본문 시계/날짜 오탐 차단)
+      if (r.top > 150) continue;
+
+      const is2fa = /2차\\s*인증|추가\\s*인증|인증\\s*시간/.test(txt);
+      if (is2fa) {
+        // '(2차인증:29분 42초)'처럼 한 노드에 둘 다 있을 수도 있으므로 2차인증 뒤쪽에서 우선 파싱
+        const after2fa = txt.slice(txt.search(/2차\\s*인증|추가\\s*인증|인증\\s*시간/));
+        const sec2 = parseTimeSec(after2fa);
+        if (sec2 !== null) {
+          sawTimer = true;
+          if (secondAuthSec === null || sec2 < secondAuthSec) {
+            secondAuthSec = sec2;
+            secondAuthEl = el;
           }
-          break;
+        }
+        // 같은 노드 앞부분에 일반 로그인 시간도 같이 있으면 함께 파싱
+        const before2fa = txt.slice(0, txt.search(/2차\\s*인증|추가\\s*인증|인증\\s*시간/));
+        const sec1 = parseTimeSec(before2fa);
+        if (sec1 !== null && (loginSec === null || sec1 < loginSec)) {
+          loginSec = sec1;
+          loginEl = el;
+        }
+      } else {
+        const sec1 = parseTimeSec(txt);
+        if (sec1 !== null) {
+          sawTimer = true;
+          if (loginSec === null || sec1 < loginSec) {
+            loginSec = sec1;
+            loginEl = el;
+          }
         }
       }
     }
 
-    // 3) 연장 버튼 탐색 (textContent 먼저 확인 후에만 isVisible 호출)
-    let extendBtn = null;
-    let extendLabel = '';
-    const needClick = (minSec !== null && minSec <= thresholdSec) || (!sawTimer && forceFallback);
-    if (needClick) {
+    const reasons = [];
+    let didExtend = false;
+
+    // 3) 2차인증 10분 이내 자동 연장 (또는 수동 연장 시 2차인증도 함께 연장!)
+    const need2faExtend = secondAuthEl && (
+      (secondAuthSec !== null && secondAuthSec <= secondAuthThresholdSec)
+      || forceFallback
+    );
+    if (need2faExtend) {
+      triggerElClick(secondAuthEl);
+      await wait(320);
+      tryAutoConfirmDialog();
+      didExtend = true;
+      reasons.push(
+        secondAuthSec !== null
+          ? '2차인증 ' + Math.floor(secondAuthSec / 60) + '분 ' + (secondAuthSec % 60) + '초 → 자동 연장'
+          : '2차인증 연장 클릭',
+      );
+    }
+
+    // 4) 일반 로그인 잔여시간 자동 연장 (별도 [연장] 버튼 우선, 없으면 4세대 나이스 타이머 자체 클릭!)
+    const needLoginExtend = (loginSec !== null && loginSec <= thresholdSec) || (forceFallback && (loginEl || !sawTimer));
+    if (needLoginExtend) {
+      let extendBtn = null;
+      let extendLabel = '';
       const btns = document.querySelectorAll('button, a, input[type="button"], input[type="submit"], [role="button"], .cl-button, span[onclick]');
       const btnLimit = Math.min(btns.length, 300);
       for (let i = 0; i < btnLimit; i++) {
@@ -157,33 +245,32 @@ async function runKeepAliveCheck(webContents, options = {}) {
           }
         }
       }
+
+      const targetBtn = extendBtn || loginEl;
+      if (targetBtn) {
+        triggerElClick(targetBtn);
+        await wait(320);
+        tryAutoConfirmDialog();
+        didExtend = true;
+        reasons.push(
+          loginSec !== null
+            ? '로그인 ' + Math.floor(loginSec / 60) + '분 ' + (loginSec % 60) + '초 → [' + (extendLabel || '시간 클릭') + '] 연장'
+            : '주기적 자동 연장 → [' + (extendLabel || '시간 클릭') + ']',
+        );
+      }
     }
 
-    if (extendBtn && minSec !== null && minSec <= thresholdSec) {
-      extendBtn.click();
-      return {
-        extended: true,
-        reason: '남은 시간 ' + Math.floor(minSec / 60) + '분 ' + (minSec % 60) + '초 → [' + extendLabel + '] 클릭',
-        remainingSeconds: minSec,
-        sawTimer: true,
-      };
-    }
-
-    if (extendBtn && !sawTimer && forceFallback) {
-      extendBtn.click();
-      return {
-        extended: true,
-        reason: '주기적 자동 연장 → [' + extendLabel + '] 클릭',
-        remainingSeconds: null,
-        sawTimer: false,
-      };
-    }
-
-    return { extended: false, reason: '', remainingSeconds: minSec, sawTimer };
+    return {
+      extended: didExtend,
+      reason: reasons.join(' / '),
+      remainingSeconds: loginSec,
+      secondAuthSeconds: secondAuthSec,
+      sawTimer,
+    };
   })();`;
 
   const results = await Promise.all(
-    frames.map((frame) => execInFrameWithTimeout(frame, script, 1000)),
+    frames.map((frame) => execInFrameWithTimeout(frame, script, 1800)),
   );
 
   for (const res of results) {
@@ -192,13 +279,22 @@ async function runKeepAliveCheck(webContents, options = {}) {
     if (res.remainingSeconds !== null && (minRemainingSeconds === null || res.remainingSeconds < minRemainingSeconds)) {
       minRemainingSeconds = res.remainingSeconds;
     }
+    if (res.secondAuthSeconds !== null && (minSecondAuthSeconds === null || res.secondAuthSeconds < minSecondAuthSeconds)) {
+      minSecondAuthSeconds = res.secondAuthSeconds;
+    }
     if (res.extended && !extended) {
       extended = true;
       extendReason = res.reason;
     }
   }
 
-  return { extended, reason: extendReason, remainingSeconds: minRemainingSeconds, sawTimer };
+  return {
+    extended,
+    reason: extendReason,
+    remainingSeconds: minRemainingSeconds,
+    secondAuthSeconds: minSecondAuthSeconds,
+    sawTimer,
+  };
 }
 
 /**
@@ -1432,6 +1528,32 @@ async function navigateByMenuPath(getWebContents, menuPath, isCancelled = () => 
       if (openedFolder && openedFolder.matched) {
         await sleep(220);
         res = await waitForStepAndClick(getWebContents, step, 1600, isCancelled, 'left-sidebar', 1, true);
+      }
+    }
+
+    // 나이스 역할 전환 직후(예: 동아리담임 → 학급담임 > 창의적체험활동 > 진로활동관리) 좌측 폴더가 접혀 있거나 메가메뉴에 직접 링크가 있는 경우 자동 복구!
+    if (!res.matched && !res.cancelled && isNeisRolePath && stepRegion === 'left-sidebar' && i >= 2) {
+      // 1) 좌측 사이드바에서 직전 상위 폴더(창의적체험활동 등)가 닫혀 있으면 펼쳐서 재시도
+      if (prevStep && prevClean !== stepClean) {
+        const openedParent = await waitForStepAndClick(getWebContents, prevStep, 500, isCancelled, 'left-sidebar', 0, true);
+        if (openedParent && openedParent.matched) {
+          await sleep(220);
+          res = await waitForStepAndClick(getWebContents, step, 1400, isCancelled, 'left-sidebar', occurrenceIndex, true);
+        }
+      }
+      // 2) 여전히 못 찾았으면 상단 역할 탭(학급담임 등) 메가메뉴에서 최종 메뉴(진로활동관리 등) 직접 클릭
+      if (!res.matched && !res.cancelled) {
+        const rolePt = await scoreStepAcrossFrames(getWebContents, steps[0], 'top-bar', 0, true);
+        if (rolePt && rolePt.frame && rolePt.vx > 0 && rolePt.vy > 0) {
+          const wcNow = typeof getWebContents === 'function' ? getWebContents() : getWebContents;
+          await sendTrustedClick(wcNow, rolePt.vx, rolePt.vy);
+          await sleep(320);
+          const directMega = await scoreStepAcrossFrames(getWebContents, step, 'mega-menu', 0, true);
+          if (directMega && directMega.frame && directMega.vx > 0 && directMega.vy > 0) {
+            await sendTrustedClick(wcNow, directMega.vx, directMega.vy);
+            res = { matched: true, matchedText: directMega.matchedText || step, vx: directMega.vx, vy: directMega.vy };
+          }
+        }
       }
     }
 

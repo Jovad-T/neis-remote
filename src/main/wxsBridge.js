@@ -8,7 +8,10 @@ const os = require('os');
 const path = require('path');
 const { execFile } = require('child_process');
 
-const SCRIPT_PATH = path.join(__dirname, 'wxsAutoFill.ps1');
+const RAW_SCRIPT_PATH = path.join(__dirname, 'wxsAutoFill.ps1');
+const SCRIPT_PATH = RAW_SCRIPT_PATH.includes('app.asar')
+  ? RAW_SCRIPT_PATH.replace('app.asar', 'app.asar.unpacked')
+  : RAW_SCRIPT_PATH;
 
 function runPsScript(args, timeoutMs = 18000) {
   return new Promise((resolve) => {

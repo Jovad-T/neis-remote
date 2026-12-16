@@ -42,6 +42,7 @@
       <div class="toolbar-right no-drag">
         <button id="btnOpenEditor" class="util-btn" title="버튼·그룹 편집 및 메뉴 관리">≡</button>
         <button id="btnOpenHome" class="util-btn" title="홈 / 안내 화면">🏠</button>
+        <button id="btnQuickReload" class="util-btn" title="화면·엔진 즉시 새로고침 (Shift+클릭: 앱 빠른 재시작)">🔄</button>
         <button id="btnKeepAliveNow" class="util-btn keepalive-btn" title="로그인 유지 상태 (클릭 시 즉시 연장 시도)">
           <span class="ka-dot" id="toolbarKaDot"></span>
           <span class="ka-text" id="toolbarKaText">유지</span>
@@ -96,7 +97,7 @@
       <div class="nav-controls">
         <button id="btnNavBack" class="sub-icon-btn" title="뒤로">←</button>
         <button id="btnNavForward" class="sub-icon-btn" title="앞으로">→</button>
-        <button id="btnNavReload" class="sub-icon-btn" title="새로고침">↻</button>
+        <button id="btnNavReload" class="sub-icon-btn" title="현재 탭 새로고침 (내장 도구는 엔진까지 즉시 반영)">↻</button>
       </div>
 
       <div id="tabStrip" class="tab-strip">
@@ -504,6 +505,7 @@
               <h3>💾 내 설정 백업 및 복원</h3>
               <p class="muted-note">버튼 구성, 그룹, 테마, 교육청 설정을 JSON 파일로 저장해 다른 PC에서도 똑같이 불러올 수 있습니다.</p>
               <div class="backup-row">
+                <button id="btnCheckUpdateNow" class="outline-btn">🆕 GitHub 새 버전 확인</button>
                 <button id="btnExportConfig" class="outline-btn">📤 설정 내보내기 (JSON)</button>
                 <button id="btnImportConfig" class="outline-btn">📥 설정 불러오기 (JSON)</button>
                 <button id="btnResetConfig" class="small-btn danger">↺ 기본값 초기화</button>

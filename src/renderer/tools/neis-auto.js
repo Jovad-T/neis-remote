@@ -23,6 +23,7 @@
       attendance: [],
     },
     nugaArchive: { 'creative:auto': [], 'creative:club': [], 'creative:career': [], behavior: [] },
+    neisGroups: {},
     geminiApiKey: '',
     geminiModel: 'auto',
   };
@@ -83,11 +84,111 @@
     return meta.maxBytes || 1500;
   }
 
-  function getDatasetKey(modeId = activeMode, subArea = persisted.creativeSubArea) {
+  function getBaseDatasetKey(modeId = activeMode, subArea = persisted.creativeSubArea) {
     const sub = subArea || 'auto';
     if (modeId === 'creative') return `creative_${sub}`;
     if (modeId === 'creativeNuga') return `creativeNuga_${sub}`;
     return modeId;
+  }
+
+  function isMultiGroupCapable(modeId = activeMode, subArea = persisted.creativeSubArea) {
+    return modeId === 'setuk' || (modeId === 'creative' && (subArea || 'auto') === 'club');
+  }
+
+  function getActiveGroupEntry(modeId = activeMode, subArea = persisted.creativeSubArea) {
+    if (!isMultiGroupCapable(modeId, subArea)) return null;
+    if (!persisted.neisGroups || typeof persisted.neisGroups !== 'object') return null;
+    const baseKey = getBaseDatasetKey(modeId, subArea);
+    const entry = persisted.neisGroups[baseKey];
+    if (!entry || !Array.isArray(entry.items) || entry.items.length < 2) return null;
+    return entry;
+  }
+
+  function getActiveGroupSelection(modeId = activeMode, subArea = persisted.creativeSubArea) {
+    const entry = getActiveGroupEntry(modeId, subArea);
+    if (!entry) return null;
+    const selLabel = String(entry.selectedLabel || (entry.items[0] && entry.items[0].label) || '').trim();
+    const selVal = String(entry.selectedValue || (entry.items[0] && entry.items[0].value) || '').trim();
+    if (!selLabel) return null;
+    return { comboLabel: entry.comboLabel || '', value: selVal, label: selLabel };
+  }
+
+  function getDatasetKey(modeId = activeMode, subArea = persisted.creativeSubArea) {
+    const baseKey = getBaseDatasetKey(modeId, subArea);
+    const sel = getActiveGroupSelection(modeId, subArea);
+    if (sel && sel.label) {
+      const scopedKey = `${baseKey}::${sel.label}`;
+      if (persisted.datasets && Array.isArray(persisted.datasets[baseKey]) && persisted.datasets[baseKey].length > 0) {
+        if (!Array.isArray(persisted.datasets[scopedKey]) || persisted.datasets[scopedKey].length === 0) {
+          persisted.datasets[scopedKey] = persisted.datasets[baseKey];
+          persisted.datasets[baseKey] = [];
+        }
+      }
+      return scopedKey;
+    }
+    return baseKey;
+  }
+
+  function countRowsForBaseKey(baseKey) {
+    if (!persisted.datasets) return 0;
+    let total = 0;
+    for (const [k, arr] of Object.entries(persisted.datasets)) {
+      if ((k === baseKey || k.startsWith(`${baseKey}::`)) && Array.isArray(arr)) {
+        total += arr.length;
+      }
+    }
+    return total;
+  }
+
+  function applyFilterGroupsFromNeis(filterGroups, modeId = activeMode, subArea = persisted.creativeSubArea) {
+    // 다중 부서/반 선택 바는 동아리(*부서명)와 과목별 세특(*반/*과목)에서만 활성화 (담임 단일 반 화면의 CM000 오선택 방지!)
+    if (!isMultiGroupCapable(modeId, subArea)) return null;
+    if (!Array.isArray(filterGroups) || filterGroups.length === 0) return null;
+    // 항목이 2개 이상인 최우선 그룹 콤보(예: 동아리 *부서명, 세특 *반/*강의실/*과목) 채택
+    const multi = filterGroups
+      .filter((g) => g && Array.isArray(g.items) && g.items.length >= 2)
+      .sort((a, b) => (b.priority || 0) - (a.priority || 0));
+    if (multi.length === 0) return null;
+
+    const best = multi[0];
+    const baseKey = getBaseDatasetKey(modeId, subArea);
+    if (!persisted.neisGroups) persisted.neisGroups = {};
+    const curItem = best.items.find((it) => it.value === best.currentValue || it.label === best.currentLabel) || best.items[0];
+    persisted.neisGroups[baseKey] = {
+      comboLabel: best.comboLabel || '부서/반',
+      selectedValue: curItem ? curItem.value : '',
+      selectedLabel: curItem ? curItem.label : '',
+      items: best.items.map((it) => ({ value: String(it.value || ''), label: String(it.label || '') })),
+    };
+    api.saveState({ neisGroups: persisted.neisGroups });
+    return persisted.neisGroups[baseKey];
+  }
+
+  function renderNeisGroupBar() {
+    const bar = $('neisGroupBar');
+    if (!bar) return;
+    const entry = getActiveGroupEntry(activeMode, persisted.creativeSubArea);
+    if (!entry) {
+      bar.classList.add('hidden');
+      return;
+    }
+    bar.classList.remove('hidden');
+    const lblText = String(entry.comboLabel || '부서/반').replace(/^(?:필수\s*입력|\*)+/g, '').trim() || '부서/반';
+    $('neisGroupLabel').textContent = `🏷 ${lblText}`;
+    const baseKey = getBaseDatasetKey(activeMode, persisted.creativeSubArea);
+    const sel = $('neisGroupSelect');
+    sel.innerHTML = '';
+    entry.items.forEach((it) => {
+      const ds = (persisted.datasets && persisted.datasets[`${baseKey}::${it.label}`]) || [];
+      const opt = document.createElement('option');
+      opt.value = it.label;
+      opt.dataset.rawVal = it.value;
+      opt.textContent = ds.length > 0 ? `${it.label} (${ds.length}명)` : `${it.label} (클릭해 불러오기)`;
+      if (it.label === entry.selectedLabel) opt.selected = true;
+      sel.appendChild(opt);
+    });
+    const savedGroups = entry.items.filter((it) => ((persisted.datasets && persisted.datasets[`${baseKey}::${it.label}`]) || []).length > 0).length;
+    $('neisGroupHint').textContent = `${entry.items.length}개 ${lblText} 중 ${savedGroups}개 저장됨 · 저장된 ${lblText}은 즉시 전환`;
   }
 
   function getRows(modeId = activeMode, subArea = persisted.creativeSubArea) {
@@ -213,13 +314,21 @@
       }
 
       const name = String((st && st.name) || '').trim();
-      if (name.length >= 2 && raw.includes(name)) {
-        issues.push({
-          category: '학생 실명 기재',
-          severity: 'warn',
-          match: name,
-          tip: '생기부 본문에는 학생 성명을 직접 적지 않고 주어를 생략하는 것이 원칙입니다.',
-        });
+      if (name.length >= 2) {
+        const escNm = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const josa = '(?:은|는|이|가|을|를|과|와|의|에게|한테|랑|이랑|도|만|처럼|같이|보다)';
+        const title = '\\s*(?:학생|군|양|씨|님|친구)';
+        const nameRe = name.length === 2
+          ? new RegExp(`(?<![가-힣])${escNm}(?:${josa}(?![가-힣])|${title}|(?=[)'"”’\\]]))`)
+          : new RegExp(`(?<![가-힣])${escNm}(?:${title}|${josa}(?![가-힣])|(?![가-힣]))`);
+        if (nameRe.test(raw)) {
+          issues.push({
+            category: '학생 실명 기재',
+            severity: 'warn',
+            match: name,
+            tip: '생기부 본문에는 학생 성명을 직접 적지 않고 주어를 생략하는 것이 원칙입니다.',
+          });
+        }
       }
 
       if (activeMode !== 'attendance' && raw.trim().length >= 15) {
@@ -454,8 +563,71 @@
     return items.filter((it) => (it.issues || []).some((iss) => iss.type === auditFilter));
   }
 
+  function getAuditAreaMeta(item) {
+    const base = item.baseMode || item.modeId || '';
+    const sub = item.subArea || '';
+    if (base === 'setuk') return { icon: '📚', cls: 'm-setuk', order: 1 };
+    if (base === 'behavior' || base === 'behaviorNuga') return { icon: '💡', cls: 'm-behavior', order: 2 };
+    if (base === 'creative' || base === 'creativeNuga') {
+      if (sub === 'club') return { icon: '🎨', cls: 'm-club', order: 4 };
+      if (sub === 'career') return { icon: '🧭', cls: 'm-career', order: 5 };
+      return { icon: '🌱', cls: 'm-auto', order: 3 };
+    }
+    if (base === 'attendance') return { icon: '📅', cls: 'm-attendance', order: 6 };
+    return { icon: '📄', cls: 'm-setuk', order: 9 };
+  }
+
+  function renderAuditAreaTabs() {
+    const wrap = $('auditAreaTabs');
+    if (!wrap) return;
+    const ds = persisted.datasets || {};
+    const countBase = (baseKey) => {
+      const scopedKeys = Object.keys(ds).filter((k) => k.startsWith(`${baseKey}::`) && Array.isArray(ds[k]) && ds[k].length > 0);
+      if (scopedKeys.length > 0) {
+        return scopedKeys.reduce((acc, k) => acc + ds[k].length, 0);
+      }
+      return Array.isArray(ds[baseKey]) ? ds[baseKey].length : 0;
+    };
+    const areaDefs = [
+      { id: 'all', icon: '📋', label: '전체', count: countBase('setuk') + countBase('behavior') + countBase('creative_auto') + countBase('creative_club') + countBase('creative_career') + countBase('attendance') },
+      { id: 'setuk', icon: '📚', label: '세특', count: countBase('setuk') },
+      { id: 'behavior', icon: '💡', label: '행특', count: countBase('behavior') },
+      { id: 'creative_auto', icon: '🌱', label: '자율·자치', count: countBase('creative_auto') },
+      { id: 'creative_club', icon: '🎨', label: '동아리', count: countBase('creative_club') },
+      { id: 'creative_career', icon: '🧭', label: '진로', count: countBase('creative_career') },
+      { id: 'attendance', icon: '📅', label: '출결특기', count: countBase('attendance') },
+    ];
+    const areaStats = (auditReport && auditReport.summary && auditReport.summary.areaStats) || {};
+    wrap.innerHTML = '';
+    areaDefs.forEach((a) => {
+      if (a.id !== 'all' && a.count === 0 && auditScope !== a.id) return;
+      const st = areaStats[a.id] || { err: 0, warn: 0 };
+      const stateCls = st.err > 0 ? ' has-err' : (st.warn > 0 ? ' has-warn' : '');
+      const errBadge = st.err > 0 ? `<span class="aa-badge-err" title="심각 오류 ${st.err}건">🚨${st.err}</span>` : '';
+      const warnBadge = st.warn > 0 ? `<span class="aa-badge-warn" title="주의 항목 ${st.warn}건">⚠${st.warn}</span>` : '';
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `aa-tab${stateCls}${auditScope === a.id ? ' active' : ''}`;
+      btn.innerHTML = `${a.icon} ${escHtml(a.label)} <span class="aa-cnt">${a.count}</span>${errBadge}${warnBadge}`;
+      btn.addEventListener('click', () => {
+        auditScope = a.id;
+        if ($('auditScopeSelect')) $('auditScopeSelect').value = a.id;
+        runFullAudit({ preserveKey: false });
+      });
+      wrap.appendChild(btn);
+    });
+  }
+
+  function renderStatusBadge(status) {
+    const st = String(status || '').trim();
+    if (!st) return '';
+    const isNormal = st === '재학';
+    return `<span class="stu-status-badge ${isNormal ? 'is-normal' : 'is-changed'}" title="학적변동 구분: ${escHtml(st)}">${escHtml(st)}</span>`;
+  }
+
   function renderAuditList() {
     if (!auditReport) return;
+    renderAuditAreaTabs();
     const s = auditReport.summary || {};
     $('akChecked').textContent = String(s.checked || 0);
     $('akEmpty').textContent = String(s.emptyCount || 0);
@@ -494,41 +666,86 @@
       selectedAuditKey = filtered[0].key;
     }
 
+    // 영역/부서/반 단위로 깔끔하게 묶어서 섹션 헤더와 함께 표시!
+    const groupedMap = new Map();
     filtered.forEach((it) => {
-      const tr = document.createElement('tr');
-      if (it.key === selectedAuditKey) tr.className = 'selected';
+      const gKey = it.modeId || 'etc';
+      if (!groupedMap.has(gKey)) {
+        const meta = getAuditAreaMeta(it);
+        groupedMap.set(gKey, {
+          gKey,
+          fullName: it.modeFullName || it.modeName || gKey,
+          meta,
+          items: [],
+        });
+      }
+      groupedMap.get(gKey).items.push(it);
+    });
 
-      const statusBadge = it.isEmpty
-        ? '<span class="mini-badge">미입력</span>'
-        : it.errorCount > 0
-          ? `<span class="mini-badge err">🚨 심각 ${it.errorCount}</span>`
-          : it.warnCount > 0
-            ? `<span class="mini-badge warn">⚠️ 주의 ${it.warnCount}</span>`
-            : '<span class="mini-badge ok">✅ 통과</span>';
+    const groupedList = Array.from(groupedMap.values()).sort((a, b) => {
+      if (a.meta.order !== b.meta.order) return a.meta.order - b.meta.order;
+      return a.fullName.localeCompare(b.fullName, 'ko');
+    });
 
-      const issueTags = (it.issues || []).length === 0
-        ? `<span class="issue-mini-tag ok">${it.isEmpty ? '내용 미입력' : '이상 없음'}</span>`
-        : it.issues.slice(0, 3).map((iss) => {
-          const ico = iss.type === 'cross' ? '🔀' : iss.type === 'typo' ? '✏️' : iss.type === 'byte' ? '📏' : iss.type === 'style' ? '📝' : '🚫';
-          const cls = iss.severity === 'error' ? 'err' : 'warn';
-          return `<span class="issue-mini-tag ${cls}" title="${escHtml(iss.tip || '')}">${ico} ${escHtml(iss.category)}${iss.match ? `: ${escHtml(iss.match)}` : ''}</span>`;
-        }).join('') + (it.issues.length > 3 ? `<span class="issue-mini-tag warn">+${it.issues.length - 3}건</span>` : '');
+    groupedList.forEach((grp) => {
+      const errCnt = grp.items.filter((x) => x.errorCount > 0).length;
+      const warnCnt = grp.items.filter((x) => x.errorCount === 0 && x.warnCount > 0).length;
+      const okCnt = grp.items.filter((x) => !x.isEmpty && x.errorCount === 0 && x.warnCount === 0).length;
 
-      const overByte = it.bytes > it.maxBytes;
-      tr.innerHTML = `
-        <td><span class="mode-pill">${escHtml(it.modeName)}</span></td>
-        <td><strong>${escHtml(it.no ? `${it.no}번 ` : '')}${escHtml(it.name || '이름없음')}</strong></td>
-        <td>${statusBadge}</td>
-        <td><div class="issue-tag-wrap">${issueTags}</div></td>
-        <td style="font-size:11px;font-weight:700;color:${overByte ? '#dc2626' : '#475569'};">${it.bytes}/${it.maxBytes}B</td>
-      `;
-      tr.addEventListener('click', () => {
-        selectedAuditKey = it.key;
-        $('adAiFindings').classList.add('hidden');
-        renderAuditList();
-        renderAuditDetail();
+      const hdrTr = document.createElement('tr');
+      hdrTr.className = 'audit-group-hdr';
+      hdrTr.innerHTML = `<td colspan="5">
+        <div class="ag-bar">
+          <span class="ag-title">${grp.meta.icon} ${escHtml(grp.fullName)}</span>
+          <span class="ag-meta">
+            <span>총 ${grp.items.length}명</span>
+            ${errCnt > 0 ? `<span class="ag-err">🚨 심각 ${errCnt}</span>` : ''}
+            ${warnCnt > 0 ? `<span class="ag-warn">⚠️ 주의 ${warnCnt}</span>` : ''}
+            ${okCnt > 0 ? `<span class="ag-ok">✅ 통과 ${okCnt}</span>` : ''}
+          </span>
+        </div>
+      </td>`;
+      tbody.appendChild(hdrTr);
+
+      grp.items.forEach((it) => {
+        const tr = document.createElement('tr');
+        if (it.isEmpty) tr.classList.add('is-empty');
+        if (it.key === selectedAuditKey) tr.classList.add('selected');
+
+        const statusBadge = it.isEmpty
+          ? '<span class="mini-badge empty">⬜ 미입력</span>'
+          : it.errorCount > 0
+            ? `<span class="mini-badge err">🚨 심각 ${it.errorCount}</span>`
+            : it.warnCount > 0
+              ? `<span class="mini-badge warn">⚠️ 주의 ${it.warnCount}</span>`
+              : '<span class="mini-badge ok">✅ 통과</span>';
+
+        const issueTags = (it.issues || []).length === 0
+          ? (it.isEmpty
+            ? '<span class="issue-mini-tag empty">내용 미입력</span>'
+            : '<span class="issue-mini-tag ok">이상 없음</span>')
+          : it.issues.slice(0, 3).map((iss) => {
+            const ico = iss.type === 'cross' ? '🔀' : iss.type === 'typo' ? '✏️' : iss.type === 'byte' ? '📏' : iss.type === 'style' ? '📝' : '🚫';
+            const cls = iss.severity === 'error' ? 'err' : 'warn';
+            return `<span class="issue-mini-tag ${cls}" title="${escHtml(iss.tip || '')}">${ico} ${escHtml(iss.category)}${iss.match ? `: ${escHtml(iss.match)}` : ''}</span>`;
+          }).join('') + (it.issues.length > 3 ? `<span class="issue-mini-tag warn">+${it.issues.length - 3}건</span>` : '');
+
+        const overByte = it.bytes > it.maxBytes;
+        tr.innerHTML = `
+          <td><span class="mode-pill ${grp.meta.cls}">${escHtml(it.modeName)}</span></td>
+          <td><span class="stu-name-cell"><strong>${escHtml(it.no ? `${it.no}번 ` : '')}${escHtml(it.name || '이름없음')}</strong>${renderStatusBadge(it.status)}</span></td>
+          <td>${statusBadge}</td>
+          <td><div class="issue-tag-wrap">${issueTags}</div></td>
+          <td style="font-size:11px;font-weight:700;color:${overByte ? '#dc2626' : '#475569'};">${it.bytes}/${it.maxBytes}B</td>
+        `;
+        tr.addEventListener('click', () => {
+          selectedAuditKey = it.key;
+          $('adAiFindings').classList.add('hidden');
+          renderAuditList();
+          renderAuditDetail();
+        });
+        tbody.appendChild(tr);
       });
-      tbody.appendChild(tr);
     });
   }
 
@@ -559,7 +776,8 @@
       return;
     }
 
-    $('adStudentBadge').textContent = `[${item.modeName}] ${item.no ? `${item.no}번 ` : ''}${item.name || '이름없음'}`;
+    const stSuffix = item.status ? ` · ${item.status}` : '';
+    $('adStudentBadge').textContent = `[${item.modeName}] ${item.no ? `${item.no}번 ` : ''}${item.name || '이름없음'}${stSuffix}`;
     $('adBytePill').textContent = `${item.bytes.toLocaleString('ko-KR')} / ${item.maxBytes.toLocaleString('ko-KR')} B`;
     $('adBytePill').style.color = item.bytes > item.maxBytes ? '#dc2626' : '';
     $('adHighlightPreview').innerHTML = buildHighlightedHtml(item.text, item.issues);
@@ -627,9 +845,9 @@
     $('subByteAuto').textContent = '1,500B';
     $('subByteClub').textContent = '1,500B';
     $('subByteCareer').textContent = activeMode === 'creativeNuga' ? '1,500B' : '2,100B';
-    $('subCntAuto').textContent = String(((persisted.datasets && persisted.datasets[`${prefix}_auto`]) || []).length);
-    $('subCntClub').textContent = String(((persisted.datasets && persisted.datasets[`${prefix}_club`]) || []).length);
-    $('subCntCareer').textContent = String(((persisted.datasets && persisted.datasets[`${prefix}_career`]) || []).length);
+    $('subCntAuto').textContent = String(countRowsForBaseKey(`${prefix}_auto`));
+    $('subCntClub').textContent = String(countRowsForBaseKey(`${prefix}_club`));
+    $('subCntCareer').textContent = String(countRowsForBaseKey(`${prefix}_career`));
 
     bar.querySelectorAll('.cs-tab').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.sub === sub);
@@ -651,6 +869,7 @@
     $('creativeSubAreaSelect').classList.add('hidden');
     $('creativeSubAreaSelect').value = persisted.creativeSubArea || 'auto';
     renderCreativeSubTabs();
+    renderNeisGroupBar();
     $('subjectNameInput').classList.toggle('hidden', activeMode !== 'setuk');
     $('subjectNameInput').value = persisted.subjectName || '';
     const isNuga = activeMode === 'creativeNuga' || activeMode === 'behaviorNuga';
@@ -722,7 +941,7 @@
       tr.innerHTML = `
         <td style="text-align:center;"><input type="checkbox" class="row-chk" data-idx="${idx}"${checkedSet.has(idx) ? ' checked' : ''} /></td>
         <td><input type="text" class="cell-input no" data-field="no" data-idx="${idx}" value="${escHtml(st.no)}" /></td>
-        <td><input type="text" class="cell-input name" data-field="name" data-idx="${idx}" value="${escHtml(st.name)}" placeholder="이름" /></td>
+        <td><div class="stu-name-cell"><input type="text" class="cell-input name" data-field="name" data-idx="${idx}" value="${escHtml(st.name)}" placeholder="이름" />${renderStatusBadge(st.status)}</div></td>
         <td><input type="text" class="cell-input" data-field="keywords" data-idx="${idx}" value="${escHtml(st.keywords)}" placeholder="관찰 키워드" /></td>
         <td><div class="preview-snippet${st.text ? '' : ' empty'}">${escHtml(st.text || '클릭해서 작성하거나 AI 생성')}</div></td>
         <td><div class="row-badge-col"><span class="b-chip ${byteCls}">${a.bytes} B</span>${auditChip}</div></td>
@@ -920,7 +1139,10 @@
   // ==================== 누가기록 아카이브 & 창체/행특 종합의견 자동 연결 ====================
   function getNugaBucketKey(modeId = activeMode) {
     if (modeId === 'creative' || modeId === 'creativeNuga') {
-      return `creative:${persisted.creativeSubArea || 'auto'}`;
+      const sub = persisted.creativeSubArea || 'auto';
+      const base = `creative:${sub}`;
+      const sel = getActiveGroupSelection('creative', sub);
+      return (sel && sel.label) ? `${base}::${sel.label}` : base;
     }
     if (modeId === 'behavior' || modeId === 'behaviorNuga') {
       return 'behavior';
@@ -1217,6 +1439,8 @@
     await api.fillOne({
       mode: activeMode,
       subArea: persisted.creativeSubArea || 'auto',
+      subject: persisted.subjectName || '',
+      groupSelection: getActiveGroupSelection(),
       student: st,
       activityDate: actDate,
       fillStrategy: persisted.fillStrategy || 'overwrite',
@@ -1383,7 +1607,6 @@
       $('pasteBulkInput').focus();
     };
     $('btnOpenPasteModal').addEventListener('click', openPasteModal);
-    $('btnRailPaste').addEventListener('click', openPasteModal);
 
     $('btnApplyBulkPaste').addEventListener('click', () => {
       const parsed = parseBulkPaste($('pasteBulkInput').value);
@@ -1395,26 +1618,186 @@
       }
     });
 
-    // .xlsx / .csv 파일 열기 & CSV 저장
-    $('btnRailImport').addEventListener('click', async () => {
-      const res = await api.importFile();
-      if (res && res.canceled) return;
-      if (res && res.ok && Array.isArray(res.students)) {
-        mergeOrReplaceStudents(res.students, 'replace');
-        showToast(`'${res.fileName}'에서 학생 ${res.students.length}명을 불러왔습니다!`, 'success');
-      } else {
-        showToast((res && res.error) || '파일을 불러오지 못했습니다.', 'error');
+    // 엑셀 복붙 모달은 상단 [📋 엑셀 복붙] 버튼에서 그대로 이용 가능
+
+    // 나이스 다중 부서(동아리)·반/과목(세특) 전환 + 자동 조회·불러오기
+    const syncSelectedNeisGroup = async (nextLabel, { forcePull = true } = {}) => {
+      const entry = getActiveGroupEntry(activeMode, persisted.creativeSubArea);
+      if (!entry) return;
+      const item = entry.items.find((it) => it.label === nextLabel) || entry.items[0];
+      if (!item) return;
+
+      entry.selectedLabel = item.label;
+      entry.selectedValue = item.value;
+      selectedIdx = 0;
+      checkedSet.clear();
+      await api.saveState({ neisGroups: persisted.neisGroups });
+      renderModeHeader();
+      renderRosterTable();
+      renderDetailPanel();
+
+      if (!forcePull) return;
+      const btn = $('btnSyncGroupNow');
+      const selEl = $('neisGroupSelect');
+      if (btn) btn.disabled = true;
+      if (selEl) selEl.disabled = true;
+      try {
+        showToast(`나이스 화면을 [${item.label}](으)로 전환·조회하는 중…`, 'info');
+        const subArea = persisted.creativeSubArea || 'auto';
+        const res = await api.switchGroup({
+          mode: activeMode,
+          subArea,
+          subject: persisted.subjectName || '',
+          groupSelection: { comboLabel: entry.comboLabel || '', value: item.value, label: item.label },
+        });
+        if (res && Array.isArray(res.filterGroups) && res.filterGroups.length > 0) {
+          applyFilterGroupsFromNeis(res.filterGroups, activeMode, subArea);
+        }
+        if (res && res.ok && Array.isArray(res.students) && res.students.length > 0) {
+          const prevByName = new Map(getRows().map((s) => [String(s.name || '').trim(), s]));
+          const synced = res.students.map((inc) => {
+            const prev = prevByName.get(String(inc.name || '').trim());
+            return {
+              no: String(inc.no || ''),
+              name: String(inc.name || ''),
+              status: inc.status ? String(inc.status) : ((prev && prev.status) ? prev.status : ''),
+              keywords: (prev && prev.keywords) ? prev.keywords : '',
+              text: inc.text ? String(inc.text) : ((prev && prev.text) ? prev.text : ''),
+              date: inc.date ? String(inc.date) : ((prev && prev.date) ? prev.date : ''),
+            };
+          });
+          mergeOrReplaceStudents(synced, 'replace');
+          renderCreativeSubTabs();
+          renderNeisGroupBar();
+          const withText = synced.filter((s) => s.text && s.text.trim()).length;
+          showToast(`[${item.label}] 전환 완료! 학생 ${synced.length}명 (기존 본문 ${withText}명)을 불러왔습니다.`, 'success');
+        } else {
+          showToast((res && res.error) || `[${item.label}] 화면에서 학생 명렬을 찾지 못했습니다.`, 'warn');
+        }
+      } finally {
+        if (btn) btn.disabled = false;
+        if (selEl) selEl.disabled = false;
       }
+    };
+
+    $('neisGroupSelect').addEventListener('change', (e) => {
+      const nextLabel = e.target.value;
+      const baseKey = getBaseDatasetKey(activeMode, persisted.creativeSubArea);
+      const cached = (persisted.datasets && persisted.datasets[`${baseKey}::${nextLabel}`]) || [];
+      // 이미 한 번 불러와 저장된 부서/반이면 나이스를 다시 조회하지 않고 0초 만에 화면만 즉시 전환!
+      syncSelectedNeisGroup(nextLabel, { forcePull: cached.length === 0 });
+    });
+    $('btnSyncGroupNow').addEventListener('click', () => {
+      syncSelectedNeisGroup($('neisGroupSelect').value, { forcePull: true });
     });
 
-    $('btnRailExport').addEventListener('click', async () => {
-      const rows = getRows();
-      if (rows.length === 0) {
-        showToast('저장할 학생 명렬이 없습니다.', 'warn');
+    // 드롭다운의 모든 반/강의실/부서를 한 번에 일괄 순회 불러오기!
+    $('btnPullAllGroups').addEventListener('click', async () => {
+      if (batchRunning) return;
+      const entry = getActiveGroupEntry(activeMode, persisted.creativeSubArea);
+      if (!entry || !Array.isArray(entry.items) || entry.items.length === 0) {
+        showToast('먼저 [📥 나이스 명렬]을 눌러 반/부서 목록을 불러와 주세요.', 'warn');
         return;
       }
-      const meta = getActiveModeMeta();
-      await api.exportCsv({ fileName: `나이스_${meta.shortName}_명렬`, students: rows });
+      const btn = $('btnPullAllGroups');
+      const selEl = $('neisGroupSelect');
+      const syncBtn = $('btnSyncGroupNow');
+      batchRunning = true;
+      aiBatchCancelled = false;
+      btn.disabled = true;
+      if (selEl) selEl.disabled = true;
+      if (syncBtn) syncBtn.disabled = true;
+      $('btnStopNeisBatch').classList.remove('hidden');
+
+      const baseKey = getBaseDatasetKey(activeMode, persisted.creativeSubArea);
+      const subArea = persisted.creativeSubArea || 'auto';
+      const comboName = String(entry.comboLabel || '부서/반').replace(/^(?:필수\s*입력|\*)+/g, '').trim() || '부서/반';
+      const dsPatch = {};
+      let okGroups = 0;
+      let totalStudents = 0;
+      let totalTexts = 0;
+
+      try {
+        for (let i = 0; i < entry.items.length; i++) {
+          if (aiBatchCancelled) break;
+          const item = entry.items[i];
+          setProgress(
+            true,
+            `📥 [${comboName}] 전체 일괄 불러오는 중 (${i + 1}/${entry.items.length}): ${item.label}`,
+            ((i + 1) / entry.items.length) * 100,
+          );
+          const res = await api.switchGroup({
+            mode: activeMode,
+            subArea,
+            subject: persisted.subjectName || '',
+            groupSelection: { comboLabel: comboName, value: item.value, label: item.label },
+            keepOnNeis: true,
+          });
+          if (res && res.ok && Array.isArray(res.students) && res.students.length > 0) {
+            const scopedKey = `${baseKey}::${item.label}`;
+            const prevArr = (persisted.datasets && Array.isArray(persisted.datasets[scopedKey])) ? persisted.datasets[scopedKey] : [];
+            const prevByName = new Map(prevArr.map((s) => [String(s.name || '').trim(), s]));
+            const synced = res.students.map((inc) => {
+              const prev = prevByName.get(String(inc.name || '').trim());
+              return {
+                no: String(inc.no || ''),
+                name: String(inc.name || ''),
+                status: inc.status ? String(inc.status) : ((prev && prev.status) ? prev.status : ''),
+                keywords: (prev && prev.keywords) ? prev.keywords : '',
+                text: inc.text ? String(inc.text) : ((prev && prev.text) ? prev.text : ''),
+                date: inc.date ? String(inc.date) : ((prev && prev.date) ? prev.date : ''),
+              };
+            });
+            if (!persisted.datasets) persisted.datasets = {};
+            persisted.datasets[scopedKey] = synced;
+            dsPatch[scopedKey] = synced;
+            okGroups++;
+            totalStudents += synced.length;
+            totalTexts += synced.filter((s) => s.text && s.text.trim()).length;
+          }
+        }
+        if (Object.keys(dsPatch).length > 0) {
+          // 구버전 단일 키 유령 중복 방지
+          if (persisted.datasets && Array.isArray(persisted.datasets[baseKey]) && persisted.datasets[baseKey].length > 0) {
+            persisted.datasets[baseKey] = [];
+            dsPatch[baseKey] = [];
+          }
+          await api.saveState({ datasets: dsPatch, neisGroups: persisted.neisGroups });
+        }
+      } finally {
+        await api.restoreToolTab();
+        batchRunning = false;
+        btn.disabled = false;
+        if (selEl) selEl.disabled = false;
+        if (syncBtn) syncBtn.disabled = false;
+        $('btnStopNeisBatch').classList.add('hidden');
+        setProgress(false);
+        renderCreativeSubTabs();
+        renderNeisGroupBar();
+        renderRosterTable();
+        renderDetailPanel();
+        api.runAudit({
+          datasets: persisted.datasets || {},
+          creativeSubArea: persisted.creativeSubArea || 'auto',
+          scopeMode: 'all',
+        }).then((r) => {
+          if (r && r.ok) {
+            auditReport = { summary: r.summary, items: r.items || [] };
+            renderRail();
+          }
+        }).catch(() => {});
+      }
+
+      if (okGroups > 0) {
+        showToast(
+          aiBatchCancelled
+            ? `일괄 불러오기 중지됨 (${okGroups}/${entry.items.length}개 ${comboName} · ${totalStudents}명 저장)`
+            : `✅ 전체 ${okGroups}개 ${comboName}(총 ${totalStudents}명 · 입력 본문 ${totalTexts}명)을 한 번에 불러왔습니다!`,
+          'success',
+        );
+      } else {
+        showToast('불러온 학생 명렬이 없습니다. 나이스 화면 상태를 확인해 주세요.', 'warn');
+      }
     });
 
     // 4세대 나이스 명렬 바로 가져오기 (나이스 화면 자동 이동·조회 후 자동 복귀!)
@@ -1432,8 +1815,14 @@
         const res = await api.readRoster({
           mode: activeMode,
           subArea,
+          subject: persisted.subjectName || '',
+          groupSelection: getActiveGroupSelection(),
           autoNavigate: !(isNuga && nugaActivityDates.length > 0),
         });
+        // 나이스 상단에 다중 부서(동아리)/담당 반이 있으면 드롭다운 바 자동 생성 및 현재 부서 키로 저장!
+        const syncedGroup = (res && Array.isArray(res.filterGroups) && res.filterGroups.length > 0)
+          ? applyFilterGroupsFromNeis(res.filterGroups, activeMode, subArea)
+          : null;
         if (res && res.ok && Array.isArray(res.students) && res.students.length > 0) {
           const prevByName = new Map(getRows().map((s) => [String(s.name || '').trim(), s]));
           const synced = res.students.map((inc) => {
@@ -1443,12 +1832,15 @@
             return {
               no: String(inc.no || ''),
               name: String(inc.name || ''),
+              status: inc.status ? String(inc.status) : ((prev && prev.status) ? prev.status : ''),
               keywords: (prev && prev.keywords) ? prev.keywords : '',
               text: inc.text ? String(inc.text) : (prevIsJunkNo ? '' : prevText),
               date: inc.date ? String(inc.date) : (actDate ? actDate.dateLabel : ((prev && prev.date) ? prev.date : '')),
             };
           });
           mergeOrReplaceStudents(synced, 'replace');
+          renderCreativeSubTabs();
+          renderNeisGroupBar();
           if (activeMode === 'creativeNuga' || activeMode === 'behaviorNuga') {
             mergeIntoNugaArchive(
               getNugaBucketKey(activeMode),
@@ -1459,12 +1851,16 @@
           if (res.notice) {
             showToast(res.notice, 'warn');
           } else {
+            const grpSuffix = syncedGroup
+              ? ` · [${syncedGroup.selectedLabel}] (${syncedGroup.items.length}개 ${syncedGroup.comboLabel} 감지)`
+              : '';
             const dateSuffix = nugaActivityDates.length > 0 && (activeMode === 'creativeNuga' || activeMode === 'behaviorNuga')
               ? ` · 활동일자 ${nugaActivityDates.length}건`
               : '';
-            showToast(`나이스 화면에서 학생 ${synced.length}명 명렬(입력 본문 ${withText}명)${dateSuffix}을 가져왔습니다!`, 'success');
+            showToast(`나이스 화면에서 학생 ${synced.length}명 명렬(입력 본문 ${withText}명)${grpSuffix}${dateSuffix}을 가져왔습니다!`, 'success');
           }
         } else {
+          renderNeisGroupBar();
           showToast((res && res.error) || '나이스 화면에서 학생 명렬을 찾지 못했습니다.', 'warn');
         }
       } finally {
@@ -1515,6 +1911,8 @@
         const prep = await api.prepareScreen({
           mode: activeMode,
           subArea,
+          subject: persisted.subjectName || '',
+          groupSelection: getActiveGroupSelection(),
           wantNuga: true,
           autoSearch: true,
           keepOnNeis: true,
@@ -1610,6 +2008,8 @@
         const prep = await api.prepareScreen({
           mode: activeMode,
           subArea,
+          subject: persisted.subjectName || '',
+          groupSelection: getActiveGroupSelection(),
           wantNuga: true,
           autoSearch: true,
           keepOnNeis: true,
@@ -1930,12 +2330,18 @@
             ? 'creative'
             : targetKey;
         const readSub = targetKey.includes('_') ? targetKey.split('_')[1] : (persisted.creativeSubArea || 'auto');
-        const res = await api.readRoster({ mode: readMode, subArea: readSub, autoNavigate: true });
+        const res = await api.readRoster({
+          mode: readMode,
+          subArea: readSub,
+          subject: persisted.subjectName || '',
+          autoNavigate: true,
+        });
         if (res && res.ok && Array.isArray(res.students) && res.students.length > 0) {
           if (!persisted.datasets) persisted.datasets = {};
           persisted.datasets[targetKey] = res.students.map((s, idx) => ({
             no: String(s.no || idx + 1),
             name: String(s.name || ''),
+            status: String(s.status || ''),
             keywords: '',
             text: String(s.text || ''),
             date: String(s.date || ''),
@@ -2085,6 +2491,17 @@
       else if (jumpMode === 'behaviorNuga') jumpMode = 'behavior';
       activeMode = jumpMode;
       if (item.subArea) persisted.creativeSubArea = item.subArea;
+      if (item.groupLabel && persisted.neisGroups) {
+        const bKey = getBaseDatasetKey(activeMode, persisted.creativeSubArea);
+        const grp = persisted.neisGroups[bKey];
+        if (grp && Array.isArray(grp.items)) {
+          const found = grp.items.find((it) => it.label === item.groupLabel);
+          if (found) {
+            grp.selectedLabel = found.label;
+            grp.selectedValue = found.value;
+          }
+        }
+      }
       selectedIdx = item.rowIdx;
       checkedSet.clear();
       syncWorkspaceVisibility();
@@ -2132,6 +2549,8 @@
         const res = await api.runBatch({
           mode: activeMode,
           subArea: persisted.creativeSubArea || 'auto',
+          subject: persisted.subjectName || '',
+          groupSelection: getActiveGroupSelection(),
           students: targetList,
           activityDate: actDate,
           fillStrategy: persisted.fillStrategy || 'overwrite',
@@ -2242,6 +2661,23 @@
         }
       });
       if (cleanedJunk) api.saveState({ nugaArchive: persisted.nugaArchive });
+    }
+    // 다중 부서/반 분리 키(creative_club::*, setuk::*)가 있으면 구버전 단일 키의 중복 유령 데이터 자동 정리
+    if (persisted.datasets && typeof persisted.datasets === 'object') {
+      const dsPatch = {};
+      const scopedBases = new Set();
+      Object.keys(persisted.datasets).forEach((k) => {
+        if (k.includes('::') && Array.isArray(persisted.datasets[k]) && persisted.datasets[k].length > 0) {
+          scopedBases.add(k.slice(0, k.indexOf('::')));
+        }
+      });
+      scopedBases.forEach((baseKey) => {
+        if (Array.isArray(persisted.datasets[baseKey]) && persisted.datasets[baseKey].length > 0) {
+          persisted.datasets[baseKey] = [];
+          dsPatch[baseKey] = [];
+        }
+      });
+      if (Object.keys(dsPatch).length > 0) api.saveState({ datasets: dsPatch });
     }
     modes = initData.modes || [];
     commonPhrases = initData.commonPhrases || {};

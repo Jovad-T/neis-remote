@@ -747,6 +747,95 @@ html, body {
 
 .audit-table tbody tr { cursor: pointer; }
 .audit-table tbody tr.selected { background: #eff6ff; }
+.audit-area-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 2px 0 4px;
+}
+.aa-tab {
+  border: 1px solid var(--line-strong);
+  background: #ffffff;
+  color: #334155;
+  border-radius: 9px;
+  padding: 4px 9px;
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 800;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  transition: all 0.14s ease;
+}
+.aa-tab:hover { background: #f1f5f9; border-color: #94a3b8; }
+.aa-tab.has-err { border-color: #fca5a5; background: #fef2f2; color: #991b1b; }
+.aa-tab.has-warn { border-color: #fcd34d; background: #fffbeb; color: #92400e; }
+.aa-tab.active {
+  background: #1e293b;
+  color: #ffffff;
+  border-color: #1e293b;
+}
+.aa-cnt {
+  background: rgba(15, 23, 42, 0.08);
+  color: inherit;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 800;
+}
+.aa-tab.active .aa-cnt { background: rgba(255, 255, 255, 0.22); }
+.aa-badge-err {
+  background: #dc2626;
+  color: #ffffff;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 900;
+}
+.aa-badge-warn {
+  background: #f59e0b;
+  color: #ffffff;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 900;
+}
+
+.audit-group-hdr td {
+  background: #f1f5f9 !important;
+  border-top: 2px solid #cbd5e1 !important;
+  border-bottom: 1px solid #cbd5e1 !important;
+  padding: 6px 10px !important;
+  cursor: default !important;
+}
+.ag-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.ag-title {
+  font-size: 12px;
+  font-weight: 900;
+  color: #0f172a;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.ag-meta {
+  font-size: 11px;
+  font-weight: 700;
+  color: #475569;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.ag-meta .ag-err { color: #dc2626; font-weight: 800; }
+.ag-meta .ag-warn { color: #b45309; font-weight: 800; }
+.ag-meta .ag-ok { color: #059669; font-weight: 800; }
+
 .mode-pill {
   display: inline-block;
   padding: 2px 7px;
@@ -755,6 +844,20 @@ html, body {
   font-weight: 800;
   background: #e0e7ff;
   color: #1e40af;
+  white-space: nowrap;
+}
+.mode-pill.m-setuk { background: #e0e7ff; color: #3730a3; }
+.mode-pill.m-behavior { background: #fef3c7; color: #92400e; }
+.mode-pill.m-auto { background: #d1fae5; color: #065f46; }
+.mode-pill.m-club { background: #f3e8ff; color: #6b21a8; }
+.mode-pill.m-career { background: #e0f2fe; color: #075985; }
+.mode-pill.m-attendance { background: #e2e8f0; color: #334155; }
+.audit-table th,
+.audit-table td:nth-child(1),
+.audit-table td:nth-child(2),
+.audit-table td:nth-child(3),
+.audit-table td:nth-child(5) {
+  white-space: nowrap;
 }
 .issue-tag-wrap { display: flex; flex-wrap: wrap; gap: 4px; }
 .issue-mini-tag {
@@ -771,6 +874,37 @@ html, body {
 .issue-mini-tag.err { background: #fee2e2; color: #991b1b; }
 .issue-mini-tag.warn { background: #fef3c7; color: #92400e; }
 .issue-mini-tag.ok { background: #d1fae5; color: #065f46; }
+.issue-mini-tag.empty { background: #f1f5f9; color: #64748b; border: 1px dashed #cbd5e1; }
+.mini-badge.empty { background: #e2e8f0; color: #475569; }
+.audit-table tr.is-empty td { background: #f8fafc; }
+.audit-table tr.is-empty.selected td { background: #eff6ff; }
+
+.stu-name-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+}
+.stu-status-badge {
+  display: inline-block;
+  padding: 1px 5px;
+  border-radius: 5px;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1.4;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.stu-status-badge.is-normal {
+  background: #f1f5f9;
+  color: #64748b;
+  border: 1px solid #e2e8f0;
+}
+.stu-status-badge.is-changed {
+  background: #ffe4e6;
+  color: #be123c;
+  border: 1px solid #fda4af;
+}
 
 .ad-student-badge {
   font-size: 13px;
@@ -817,6 +951,40 @@ html, body {
   overflow: hidden;
   resize: none;
   min-height: 150px;
+}
+
+/* 나이스 다중 부서(동아리) · 반/과목(세특) 자동 연동 드롭다운 바 */
+.neis-group-bar {
+  margin-top: 8px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: linear-gradient(90deg, #f0f9ff, #eef2ff);
+  border: 1px solid #bae6fd;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+}
+.ng-label {
+  font-size: 11.5px;
+  font-weight: 800;
+  color: #0369a1;
+  white-space: nowrap;
+}
+.ng-select {
+  min-width: 170px;
+  max-width: 280px;
+  font-weight: 800;
+  color: #0f172a;
+  background: #ffffff;
+  border-color: #7dd3fc;
+}
+.ng-hint {
+  margin-left: auto;
+  font-size: 11px;
+  font-weight: 700;
+  color: #0284c7;
+  white-space: nowrap;
 }
 
 /* 누가기록 활동일자 연동 바 */

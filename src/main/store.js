@@ -199,6 +199,7 @@ function mergeConfig(defaults, saved) {
         ...base,
         ...inc,
         datasets: Object.assign({}, base.datasets, inc.datasets || {}),
+        neisGroups: Object.assign({}, base.neisGroups || {}, inc.neisGroups || {}),
       };
     } else if (saved[key] !== undefined) {
       result[key] = saved[key];
@@ -406,6 +407,7 @@ class ConfigStore {
       useNugaForAi: this.config.neisAuto.useNugaForAi !== false,
       datasets: mergedDs,
       nugaArchive: mergedArchive,
+      neisGroups: Object.assign({}, this.config.neisAuto.neisGroups || {}),
       geminiApiKey: shared.geminiApiKey || '',
       geminiModel: shared.geminiModel || 'auto',
     };
@@ -433,6 +435,9 @@ class ConfigStore {
     }
     if (p.nugaArchive && typeof p.nugaArchive === 'object') {
       next.nugaArchive = Object.assign({}, deepClone(DEFAULT_NEIS_AUTO_STATE.nugaArchive), cur.nugaArchive || {}, p.nugaArchive);
+    }
+    if (p.neisGroups && typeof p.neisGroups === 'object') {
+      next.neisGroups = Object.assign({}, cur.neisGroups || {}, p.neisGroups);
     }
 
     this.config.neisAuto = next;

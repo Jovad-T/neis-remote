@@ -20,6 +20,9 @@ contextBridge.exposeInMainWorld('neisRemote', {
 
   scanCurrentMenus: () => ipcRenderer.invoke('menu:scanCurrent'),
   extendSessionNow: () => ipcRenderer.invoke('keepAlive:extendNow'),
+  refreshApp: (opts) => ipcRenderer.invoke('app:refresh', opts || {}),
+  checkUpdate: () => ipcRenderer.invoke('app:checkUpdate'),
+  downloadUpdate: () => ipcRenderer.invoke('app:downloadUpdate'),
 
   onStateUpdate: (callback) => {
     const handler = (_event, state) => callback(state);
