@@ -964,6 +964,7 @@ function renderSettingsPanel() {
   $('setStartMode').value = cfg.startMode || 'expanded';
   $('setAlwaysOnTop').checked = Boolean(cfg.alwaysOnTop);
   $('setMinimizeToTray').checked = Boolean(cfg.minimizeToTray);
+  if ($('setAutoLaunchAtLogin')) $('setAutoLaunchAtLogin').checked = Boolean(cfg.autoLaunchAtLogin);
 
   const ka = cfg.keepAlive || {};
   $('setKeepAliveEnabled').checked = Boolean(ka.enabled);
@@ -1291,6 +1292,11 @@ function bindEvents() {
   $('setMinimizeToTray').addEventListener('change', (e) => {
     neisRemote.updateConfig({ minimizeToTray: e.target.checked });
   });
+  if ($('setAutoLaunchAtLogin')) {
+    $('setAutoLaunchAtLogin').addEventListener('change', (e) => {
+      neisRemote.updateConfig({ autoLaunchAtLogin: e.target.checked });
+    });
+  }
 
   const saveKeepAlive = () => {
     neisRemote.updateConfig({

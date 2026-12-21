@@ -40,10 +40,9 @@
           <small>보관함</small>
           <em class="rail-badge" id="savedCountBadge">0</em>
         </button>
-        <button class="rail-util-btn" id="btnOpenAiSettings" title="Gemini AI 연결 설정 (공문 메이커와 자동 공유)">
+        <button class="rail-util-btn" id="btnOpenAiSettings" title="외부 웹 AI(Gemini·ChatGPT·Claude) 프롬프트 스튜디오 열기">
           <span>✨</span>
-          <small>AI</small>
-          <i class="rail-dot" id="aiStatusDot"></i>
+          <small>AI프롬</small>
         </button>
       </div>
     </aside>
@@ -97,8 +96,8 @@
       <div class="drawer-body hidden" id="panelChat">
         <div class="chat-stage">
           <div class="chat-api-banner" id="chatApiBanner">
-            <span id="chatApiBannerText">⚡ 기본 빠른 수정은 키 없이 즉시 동작 · 자유 대화 AI·다국어 요약은 Gemini API 연결</span>
-            <button type="button" class="ghost-mini" id="btnChatOpenAi">🔑 API 키</button>
+            <span id="chatApiBannerText">⚡ 기본 빠른 수정은 바로 반영 · 윤문·다국어 요약은 외부 웹 AI(Gemini·ChatGPT·Claude) 프롬프트 사용</span>
+            <button type="button" class="ghost-mini" id="btnChatOpenAi">✨ AI 프롬프트</button>
           </div>
 
           <div class="nm-chat-log" id="chatLog">
@@ -289,43 +288,7 @@
     </div>
   </div>
 
-  <!-- 모달 4: Gemini AI 설정 (공문 메이커와 자동 공유) -->
-  <div class="nm-modal-backdrop hidden" id="aiModal">
-    <div class="nm-modal">
-      <div class="nm-modal-head">
-        <h3>✨ AI 가정통신문 도우미 설정 (선택 사항)</h3>
-        <button class="nm-modal-close" data-close="aiModal">✕</button>
-      </div>
-      <div class="nm-modal-body">
-        <p class="nm-help-box">
-          <strong>API 키 없이도</strong> 프리셋·월별 인사말·절취선 회신서·오프라인 빠른 변환·알림장 복사·DOCX/PDF 저장·에듀파인 발송기안 연동이 모두 동작합니다.<br />
-          공문/품의 메이커에 등록한 <strong>Gemini API 키</strong>가 있으면 자동으로 공유됩니다.
-        </p>
-        <label class="nm-field">
-          <span>Gemini API Key</span>
-          <div style="display:flex;gap:6px;">
-            <input type="password" id="aiApiKeyInput" class="nm-input" placeholder="AIza..." autocomplete="off" style="flex:1;" />
-            <button type="button" class="nm-btn nm-btn-outline" id="btnFetchModels" style="white-space:nowrap;">🔄 최신 모델 조회</button>
-          </div>
-        </label>
-        <label class="nm-field">
-          <span>사용 모델 <small id="aiModelStatus" style="font-weight:600;color:#b45309;"></small></span>
-          <select id="aiModelSelect" class="nm-input">
-            <option value="auto">✨ 자동 최신 모델 (항상 최신 Gemini 자동 선택 · 권장)</option>
-            <option value="gemini-2.5-flash">gemini-2.5-flash</option>
-            <option value="gemini-2.5-pro">gemini-2.5-pro</option>
-            <option value="gemini-2.0-flash">gemini-2.0-flash</option>
-          </select>
-        </label>
-      </div>
-      <div class="nm-modal-foot">
-        <button class="nm-btn nm-btn-outline" data-close="aiModal">닫기</button>
-        <button class="nm-btn nm-btn-primary" id="btnSaveAiSettings">설정 저장</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- 모달 5: 우리 학교 고유 양식 사전 첨부 설정 -->
+  <!-- 모달 4: 우리 학교 고유 양식 사전 첨부 설정 -->
   <div class="nm-modal-backdrop hidden" id="schoolTemplateModal">
     <div class="nm-modal nm-modal-lg">
       <div class="nm-modal-head">
@@ -418,7 +381,7 @@
     </div>
   </div>
 
-  <script src="./ai-settings-shared.js"></script>
+  <script src="./external-ai-shared.js"></script>
   <script src="./notice-maker.js"></script>
 </body>
 </html>

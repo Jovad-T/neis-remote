@@ -296,27 +296,18 @@
     $('drawerSchoolTag').textContent = school;
     $('savedCountBadge').textContent = String((persisted.savedTemplates || []).length);
 
-    const hasKey = window.GyomuAiUi
-      ? window.GyomuAiUi.hasAnyKey(persisted)
-      : Boolean((persisted.geminiApiKey || '').trim());
-    const dot = $('aiStatusDot');
-    if (dot) dot.classList.toggle('on', hasKey);
-
     const tplDot = $('schoolTplDot');
     if (tplDot) tplDot.classList.toggle('on', hasAnySchoolTemplate());
 
     const pill = $('chatStatusPill');
-    if (pill) pill.textContent = hasKey ? 'AI 연결' : '빠른수정';
+    if (pill) pill.textContent = '빠른+웹AI';
 
     const bannerText = $('chatApiBannerText');
     const bannerBtn = $('btnChatOpenAi');
     if (bannerText) {
-      const names = window.GyomuAiUi ? window.GyomuAiUi.getConnectedNames(persisted) : ['Gemini'];
-      bannerText.textContent = hasKey
-        ? `✨ 멀티 AI(${names.join(' · ')}) 연결됨 — 자유 수정 & 다국어 요약 · 할당량 자동 전환`
-        : '⚡ 기본 빠른 수정은 키 없이 즉시 동작 · 자유 대화 AI·다국어 요약은 Gemini·Groq·OpenRouter·DeepSeek 연결';
+      bannerText.textContent = '✨ API 키 없이 빠른 수정 즉시 반영 · 윤문·다국어 요약은 Gemini·ChatGPT·Claude 프롬프트로 바로 적용';
     }
-    if (bannerBtn) bannerBtn.textContent = hasKey ? '⚙ AI 설정' : '🔑 API 키';
+    if (bannerBtn) bannerBtn.textContent = '✨ AI 프롬프트';
 
     document.querySelectorAll('#paperStyleSwitcher .sp-btn').forEach((b) => {
       b.classList.toggle('active', b.dataset.style === (persisted.paperStyle || 'classic'));
@@ -1107,17 +1098,124 @@
       return `회신서 제출 마감일을 '${d.slipDeadline}'(으)로 변경했습니다!`;
     }
 
-    const hasAnyKeyNow = window.GyomuAiUi ? window.GyomuAiUi.hasAnyKey(persisted) : Boolean((persisted.geminiApiKey || '').trim());
-    if (/따뜻|친근|부드럽/.test(t) && !hasAnyKeyNow) {
+    if (/따뜻|친근|부드럽/.test(t)) {
       if (!d.greeting) d.greeting = getRecommendedGreeting().text;
       if (d.body) d.body = formatNoticeBodyOffline(d.body);
       if (!d.closing) d.closing = '가정에 늘 건강과 따뜻한 웃음이 가득하시기를 기원하며, 자녀의 행복한 성장을 위해 학교도 최선을 다하겠습니다.';
       renderForm();
       renderPaper();
-      return '계절 인사말·따뜻한 맺음말과 □/○ 본문 문체를 부드럽게 정돈했습니다! (더 자연스러운 문장 윤문은 Gemini API 키 연결 시 지원됩니다)';
+      return '계절 인사말·따뜻한 맺음말과 □/○ 본문 문체를 부드럽게 정돈했습니다! (더 자연스러운 문장 윤문은 [✨ AI 프롬프트]에서 Gemini·ChatGPT·Claude로 다듬어 보세요)';
     }
 
     return null;
+  }
+
+  function tryExtractNoticeJson(raw) {
+    const cleaned = String(raw || '').replace(/\r\n/g, '\n').replace(/^```[a-zA-Z]*\n?/gm, '').replace(/\n?```$/gm, '').trim();
+    const s = cleaned.indexOf('{');
+    const e = cleaned.lastIndexOf('}');
+    if (s >= 0 && e > s) {
+      try { return JSON.parse(cleaned.slice(s, e + 1)); } catch {}
+    }
+    return null;
+  }
+
+  function openNoticeExternalAiStudio(initialInstruction = '', { wantsTranslate = false } = {}) {
+    if (!window.GyomuExternalAi) {
+      showToast('외부 AI 프롬프트 모듈을 불러오지 못했습니다.', 'warn');
+      return;
+    }
+    const d = forms[activeType] || {};
+    const school = getSchoolName();
+
+    const promptBuilder = (extraInstr) => {
+      const isTrans = wantsTranslate || /다국어|다문화|영어|중국어|베트남어|번역/.test(extraInstr || '');
+      const lines = [
+        `당신은 대한민국 초·중·고등학교 학부모용 가정통신문 작성 전문가입니다. (${school})`,
+        isTrans
+          ? '[작업 목표] 아래 가정통신문의 핵심 내용(일시·장소·준비물·마감일 등)을 다문화 가정 학부모님을 위해 영어(English), 중국어(中文), 베트남어(Tiếng Việt)로 간결하고 친절하게 요약해 주세요.'
+          : '[작업 목표] 학부모님께 따뜻하고 명확하게 전달되도록 가정통신문을 자연스럽게 작성·윤문해 주세요. 본문 주요 항목은 `□`, 세부 항목은 `  ○` 기호를 사용하세요.',
+        '',
+        isTrans
+          ? '[출력 형식] 인사말·설명 없이 본문 하단에 바로 붙일 수 있는 다국어 요약 블록만 깔끔하게 출력해 주세요.'
+          : '[출력 형식] 인사말·설명·코드블록 없이 아래 형식으로 출력해 주세요:\n제목: ...\n인사말: ...\n도입: ...\n본문:\n□ ...\n  ○ ...\n맺음말: ...',
+        '',
+        '[현재 가정통신문 내용]',
+        `제목: ${d.title || '(미입력)'}`,
+        `수신: ${d.target || '전교생 학부모님'}`,
+        `인사말: ${d.greeting || '(없음)'}`,
+        `도입: ${d.intro || '(없음)'}`,
+        `본문:\n${d.body || '(없음)'}`,
+        `맺음말: ${d.closing || '(없음)'}`,
+      ];
+      if (extraInstr) {
+        lines.push('', `[교사 추가 요청·수정 지시사항] ${extraInstr}`);
+      }
+      return lines.join('\n');
+    };
+
+    window.GyomuExternalAi.openStudioModal({
+      title: wantsTranslate ? '외부 AI 다국어 요약 프롬프트' : '외부 AI 가정통신문 프롬프트 스튜디오',
+      initialInstruction,
+      instructionPlaceholder: '예: 학부모님께 더 따뜻하고 친근한 어조로 다듬고, 준비물과 제출 기한을 눈에 띄게 정리해 주세요.',
+      applyLabel: wantsTranslate ? '✅ 다국어 요약 본문에 추가' : '✅ 가정통신문에 적용',
+      api,
+      showToast,
+      promptBuilder,
+      onApply: (raw) => {
+        const cleaned = String(raw || '').replace(/\r\n/g, '\n').replace(/^```[a-zA-Z]*\n?/gm, '').replace(/\n?```$/gm, '').trim();
+        const cur = forms[activeType];
+        const json = tryExtractNoticeJson(cleaned);
+        const isTrans = wantsTranslate || /다국어|다문화|영어|중국어|베트남어|번역/.test(initialInstruction || '');
+
+        if (isTrans) {
+          const block = (json && (json.summaryBlock || json.body || json.text)) || cleaned;
+          cur.body = `${(cur.body || '').trim()}\n\n${String(block).trim()}`.trim();
+          renderForm();
+          renderPaper();
+          showToast('다문화 가정용 다국어 핵심 요약을 본문 하단에 추가했습니다!', 'success');
+          return true;
+        }
+
+        if (json) {
+          if (json.title) cur.title = String(json.title).trim();
+          if (json.target) cur.target = String(json.target).trim();
+          if (json.greeting) cur.greeting = String(json.greeting).trim();
+          if (json.intro) cur.intro = String(json.intro).trim();
+          if (json.body) cur.body = String(json.body).trim();
+          if (json.closing) cur.closing = String(json.closing).trim();
+        } else {
+          // 라벨 기반(제목: / 인사말: / 도입: / 본문: / 맺음말:) 파싱
+          const secRe = /^(?:\*{0,2})?(제목|인사말|도입|본문|맺음말)(?:\*{0,2})?\s*[:：]\s*(.*)$/;
+          let curSec = '';
+          const buckets = { 제목: [], 인사말: [], 도입: [], 본문: [], 맺음말: [] };
+          let matchedAny = false;
+          for (const line of cleaned.split('\n')) {
+            const m = line.trim().match(secRe);
+            if (m) {
+              curSec = m[1];
+              matchedAny = true;
+              if (m[2].trim()) buckets[curSec].push(m[2].trim());
+            } else if (curSec) {
+              buckets[curSec].push(line);
+            }
+          }
+          if (matchedAny) {
+            if (buckets.제목.length) cur.title = buckets.제목.join(' ').trim();
+            if (buckets.인사말.length) cur.greeting = buckets.인사말.join('\n').trim();
+            if (buckets.도입.length) cur.intro = buckets.도입.join('\n').trim();
+            if (buckets.본문.length) cur.body = buckets.본문.join('\n').trim();
+            if (buckets.맺음말.length) cur.closing = buckets.맺음말.join('\n').trim();
+          } else {
+            cur.body = cleaned;
+          }
+        }
+        renderForm();
+        renderPaper();
+        showToast('외부 AI 답변을 가정통신문 A4 용지에 반영했습니다!', 'success');
+        return true;
+      },
+    });
   }
 
   async function handleChatSend(overrideCmd = null) {
@@ -1128,61 +1226,22 @@
 
     appendChatBubble('user', cmd);
 
-    const hasKey = window.GyomuAiUi
-      ? window.GyomuAiUi.hasAnyKey(persisted)
-      : Boolean((persisted.geminiApiKey || '').trim());
     const wantsTranslate = /다국어|다문화|영어|중국어|베트남어|번역/.test(cmd);
-
-    // API 키가 없을 때는 오프라인 빠른 수정 시도
-    if (!hasKey) {
+    if (!wantsTranslate) {
       const offlineReply = tryOfflineChatEdit(cmd);
       if (offlineReply) {
         appendChatBubble('bot', offlineReply);
         return;
       }
-      if (wantsTranslate) {
-        appendChatBubble('bot', '다문화 가정용 영어·중국어·베트남어 요약 번역은 좌측 하단 [✨ AI]에서 무료 Gemini API 키를 연결하면 즉시 자동으로 생성됩니다!');
-        return;
-      }
-      appendChatBubble('bot', '오프라인 빠른 수정으로 "참가신청서 추가", "회신서 제거", "3월 인사말", "마감일을 12월 20일로 바꿔줘" 등을 바로 처리할 수 있습니다. 자유로운 문장 수정은 [✨ AI]에서 Gemini API 키를 연결해 주세요!');
-      return;
     }
 
-    const sendBtn = $('btnChatSend');
-    sendBtn.disabled = true;
-    sendBtn.textContent = '수정 중…';
-    try {
-      const d = forms[activeType];
-      const res = await api.generateAi({
-        noticeType: activeType,
-        prompt: cmd,
-        profile: persisted.profile,
-        currentData: d,
-        mode: wantsTranslate ? 'translate' : 'chat',
-      });
-      if (res && res.ok && res.data) {
-        if (wantsTranslate && res.data.summaryBlock) {
-          d.body = `${(d.body || '').trim()}\n\n${res.data.summaryBlock.trim()}`.trim();
-          renderForm();
-          renderPaper();
-          appendChatBubble('bot', res.data.reply || '다문화 가정용 다국어 핵심 요약을 본문 하단에 추가했습니다!');
-        } else {
-          if (res.data.title) d.title = res.data.title;
-          if (res.data.greeting) d.greeting = res.data.greeting;
-          if (res.data.intro) d.intro = res.data.intro;
-          if (res.data.body) d.body = res.data.body;
-          if (res.data.closing) d.closing = res.data.closing;
-          renderForm();
-          renderPaper();
-          appendChatBubble('bot', res.data.reply || `요청하신 내용을 반영했습니다! (${res.model})`);
-        }
-      } else {
-        appendChatBubble('bot', (res && res.error) || 'AI 수정에 실패했습니다.');
-      }
-    } finally {
-      sendBtn.disabled = false;
-      sendBtn.textContent = '보내기';
-    }
+    appendChatBubble(
+      'bot',
+      wantsTranslate
+        ? '다문화 가정용 다국어 요약 프롬프트를 준비했습니다! Gemini · ChatGPT · Claude 중 편한 사이트를 눌러 복사·이동 후 결과를 붙여넣어 주세요.'
+        : '자유로운 문장 윤문·작성은 외부 웹 AI(Gemini · ChatGPT · Claude) 프롬프트 창에서 바로 처리할 수 있습니다! 프롬프트를 열어 드렸습니다.',
+    );
+    openNoticeExternalAiStudio(cmd, { wantsTranslate });
   }
 
   // ==================== 보관함 (내 템플릿 & 최근 가정통신문) ====================
@@ -1504,51 +1563,9 @@
       }
     });
 
-    // 초안 완성 CTA (AI 연결 시 Gemini, 미연결 시 오프라인 □/○ 자동 정리)
-    $('btnGenerateDraft').addEventListener('click', async () => {
+    // 초안 완성 CTA (오프라인 □/○ 즉시 정리 — 고품질 윤문은 좌측 [✨ AI프롬] 이용)
+    $('btnGenerateDraft').addEventListener('click', () => {
       const d = forms[activeType];
-      const btn = $('btnGenerateDraft');
-
-      const hasAnyAi = window.GyomuAiUi ? window.GyomuAiUi.hasAnyKey(persisted) : Boolean((persisted.geminiApiKey || '').trim());
-      if (hasAnyAi && (activeType === 'general' || activeType === 'consent' || activeType === 'survey')) {
-        const seedPrompt = `제목: ${d.title}\n수신: ${d.target}\n도입: ${d.intro}\n메모/본문:\n${d.body}`;
-        if (!d.title && !d.body) {
-          showToast('제목이나 메모를 먼저 입력하거나 [🪄 예시] 버튼을 눌러 보세요.', 'warn');
-          return;
-        }
-        btn.disabled = true;
-        btn.textContent = '✨ AI가 학부모용 가정통신문을 정성껏 작성 중…';
-        try {
-          const res = await api.generateAi({
-            noticeType: activeType,
-            prompt: seedPrompt,
-            profile: persisted.profile,
-            currentData: d,
-            mode: 'draft',
-          });
-          if (res && res.ok && res.data) {
-            if (res.data.title) d.title = res.data.title;
-            if (res.data.target) d.target = res.data.target;
-            if (res.data.greeting) d.greeting = res.data.greeting;
-            if (res.data.intro) d.intro = res.data.intro;
-            if (res.data.body) d.body = res.data.body;
-            if (res.data.closing) d.closing = res.data.closing;
-            if (res.data.slipMode) d.slipMode = res.data.slipMode;
-            if (res.data.slipTitle) d.slipTitle = res.data.slipTitle;
-            if (res.data.slipDeadline) d.slipDeadline = res.data.slipDeadline;
-            if (Array.isArray(res.data.questions) && res.data.questions.length > 0) d.questions = res.data.questions;
-            renderForm();
-            renderPaper();
-            showToast(`AI(${res.model})가 가정통신문 초안을 완성했습니다!`, 'success');
-            return;
-          }
-        } finally {
-          btn.disabled = false;
-          renderModeSection();
-        }
-      }
-
-      // 오프라인 즉시 변환
       if (!d.greeting) d.greeting = getRecommendedGreeting().text;
       if (d.body && d.body.trim()) d.body = formatNoticeBodyOffline(d.body);
       if (!d.closing) d.closing = '학부모님의 많은 관심과 협조 부탁드리며, 가정에 건강과 평안이 가득하시기를 기원합니다.';
@@ -1703,68 +1720,11 @@
       $('libraryModal').classList.remove('hidden');
     });
 
-    // AI 설정 모달 (공문 메이커와 동일 최신 모델 자동 동기화)
-    const populateModelSelect = (liveModels = [], selectedVal = 'auto', recommended = '') => {
-      const sel = $('aiModelSelect');
-      if (!sel) return;
-      const autoLabel = recommended
-        ? `✨ 자동 최신 모델 (현재 최신: ${recommended} · 권장)`
-        : '✨ 자동 최신 모델 (항상 최신 Gemini 자동 선택 · 권장)';
-      sel.innerHTML = `<option value="auto">${escHtml(autoLabel)}</option>`;
-      const list = liveModels.length > 0
-        ? liveModels
-        : [
-          { id: 'gemini-2.5-flash', displayName: 'Gemini 2.5 Flash' },
-          { id: 'gemini-2.5-pro', displayName: 'Gemini 2.5 Pro' },
-          { id: 'gemini-2.0-flash', displayName: 'Gemini 2.0 Flash' },
-        ];
-      list.forEach((m) => {
-        const opt = document.createElement('option');
-        opt.value = m.id;
-        opt.textContent = m.displayName && m.displayName !== m.id ? `${m.id} (${m.displayName})` : m.id;
-        sel.appendChild(opt);
-      });
-      sel.value = Array.from(sel.options).some((o) => o.value === selectedVal) ? selectedVal : 'auto';
-    };
-
-    const refreshLiveModels = async (keyOverride = null, forceRefresh = false) => {
-      const key = (keyOverride !== null ? keyOverride : $('aiApiKeyInput').value).trim();
-      const statusEl = $('aiModelStatus');
-      if (!key) {
-        if (statusEl) statusEl.textContent = '';
-        populateModelSelect([], persisted.geminiModel || 'auto');
-        return null;
-      }
-      if (statusEl) statusEl.textContent = '최신 모델 조회 중…';
-      const btn = $('btnFetchModels');
-      if (btn) btn.disabled = true;
-      try {
-        const res = await api.listModels({ apiKey: key, forceRefresh });
-        if (res && res.ok && Array.isArray(res.models) && res.models.length > 0) {
-          populateModelSelect(res.models, $('aiModelSelect').value || persisted.geminiModel || 'auto', res.recommended);
-          if (statusEl) statusEl.textContent = `최신 ${res.models.length}개 동기화됨 (추천: ${res.recommended})`;
-          return res;
-        }
-        if (statusEl) statusEl.textContent = (res && res.error) ? `조회 실패: ${res.error}` : '';
-        return res;
-      } finally {
-        if (btn) btn.disabled = false;
-      }
-    };
-
-    // 멀티 AI 설정 모달 (Gemini · Groq · OpenRouter · DeepSeek · OpenAI · 모든 메이커 자동 공유)
-    if (window.GyomuAiUi) {
-      window.GyomuAiUi.bindModal({
-        api,
-        getPersisted: () => persisted,
-        setPersisted: (nextState) => { persisted = nextState; },
-        onSaved: () => { renderHeaderStatus(); },
-        showToast,
-        modalId: 'aiModal',
-        openButtonIds: ['btnOpenAiSettings', 'btnChatOpenAi'],
-        studioLabel: '가정통신문 메이커',
-      });
-    }
+    // 외부 웹 AI 프롬프트 스튜디오 (Gemini · ChatGPT · Claude — API 키 불필요)
+    ['btnOpenAiSettings', 'btnChatOpenAi'].forEach((id) => {
+      const el = $(id);
+      if (el) el.addEventListener('click', () => openNoticeExternalAiStudio(''));
+    });
   }
 
   async function init() {

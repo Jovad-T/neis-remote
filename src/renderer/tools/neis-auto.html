@@ -22,10 +22,9 @@
       <div class="rail-spacer"></div>
 
       <div class="rail-utils">
-        <button class="rail-util-btn" id="btnOpenAiSettings" title="Gemini AI 연결 설정 (공문/가정통신문 메이커와 자동 공유)">
+        <button class="rail-util-btn" id="btnOpenPromptRail" title="외부 웹 AI(Gemini·ChatGPT·Claude) 프롬프트 스튜디오 열기">
           <span>✨</span>
-          <small>AI</small>
-          <i class="rail-dot" id="aiStatusDot"></i>
+          <small>AI프롬</small>
         </button>
       </div>
     </aside>
@@ -70,8 +69,8 @@
             <button class="na-btn na-btn-indigo" id="btnReadNeisRoster" title="현재 열린 4세대 나이스 화면에서 학생 번호·성명 바로 가져오기">📥 나이스 명렬</button>
             <button class="na-btn na-btn-outline" id="btnOpenPasteModal">📋 엑셀 복붙</button>
             <button class="na-btn na-btn-outline" id="btnAddRow">+ 학생</button>
-            <button class="na-btn na-btn-violet" id="btnBatchAiGen" title="키워드가 있는 학생들의 문구를 AI(또는 오프라인 초안)로 일괄 생성">✨ 일괄 생성</button>
-            <button class="na-btn na-btn-teal" id="btnPromptBatch" title="ChatGPT·Claude·Gemini 등 외부 고수준 AI용 일괄 프롬프트 작성 및 결과 일괄 붙여넣기">📝 AI 프롬프트</button>
+            <button class="na-btn na-btn-outline" id="btnBatchAiGen" title="키워드가 있는 미작성 학생들의 오프라인 초안을 즉시 일괄 생성">⚡ 일괄 초안</button>
+            <button class="na-btn na-btn-teal" id="btnPromptBatch" title="Gemini·ChatGPT·Claude 웹으로 프롬프트를 보내고 생성 결과를 일괄 붙여넣기">✨ AI 프롬프트</button>
             <button class="na-btn na-btn-outline" id="btnAuditAll" title="전체 학생 바이트 초과·기재금지어·어미 일괄 점검">🔍 전체 점검</button>
           </div>
           <div class="rt-right">
@@ -169,8 +168,7 @@
               관찰 키워드 · 활동 메모
               <div class="field-inline-btns">
                 <button type="button" class="ghost-mini" id="btnOfflineDraft">⚡ 오프라인 초안</button>
-                <button type="button" class="ghost-mini violet" id="btnAiGenerateOne">✨ AI 문구 생성</button>
-                <button type="button" class="ghost-mini teal" id="btnPromptOne" title="외부 고수준 AI(ChatGPT·Claude·Gemini)용 프롬프트 복사 및 결과 붙여넣기">📝 프롬프트</button>
+                <button type="button" class="ghost-mini teal" id="btnAiGenerateOne" title="Gemini·ChatGPT·Claude 웹용 프롬프트 복사·이동 및 결과 붙여넣기">✨ AI 작성</button>
               </div>
             </span>
             <textarea id="edKeywords" class="na-textarea sm" placeholder="예: 미적분 실생활 탐구 발표 우수, 모둠장으로서 친구 질문 친절히 설명, 보고서 논리적 작성"></textarea>
@@ -181,8 +179,8 @@
               나이스 입력 본문 (명사형 종결 `~함.` 권장)
               <div class="field-inline-btns">
                 <button type="button" class="ghost-mini" id="btnFixOneTypos" title="오타·띄어쓰기·연속 공백·마침표 즉시 정돈">🔧 오타 정돈</button>
-                <button type="button" class="ghost-mini" id="btnAiTrimOne" title="허용 바이트 이내로 자연스럽게 축약">✂ AI 축약</button>
-                <button type="button" class="ghost-mini" id="btnAiPolishOne" title="금지어 순화 및 명사형 종결어미 다듬기">🛡 AI 순화</button>
+                <button type="button" class="ghost-mini" id="btnAiTrimOne" title="허용 바이트 이내 축약 프롬프트 생성 → 외부 AI에서 결과 받아 적용">✂ AI 축약</button>
+                <button type="button" class="ghost-mini" id="btnAiPolishOne" title="금지어 순화·명사형 종결 교정 프롬프트 생성 → 외부 AI에서 결과 받아 적용">🛡 AI 순화</button>
                 <button type="button" class="ghost-mini" id="btnCopyOneText">📋 복사</button>
               </div>
             </span>
@@ -318,7 +316,7 @@
           </div>
           <div class="dock-group">
             <button class="dock-btn" id="btnAdFixOne" title="선택 학생의 맞춤법 오타·연속 공백·마침표 즉시 정돈">🔧 오타·공백 정돈</button>
-            <button class="dock-btn primary" id="btnAdAiProofread" title="Gemini AI가 오타·문맥·조사·기재금지어를 정밀 검수 및 교정">✨ AI 정밀 교정</button>
+            <button class="dock-btn primary" id="btnAdAiProofread" title="Gemini·ChatGPT·Claude 웹용 정밀 오타·문맥·기재금지 교정 프롬프트 열기">✨ AI 정밀 교정</button>
             <button class="dock-btn" id="btnAdJumpToMode" title="해당 입력 탭으로 이동해 편집·나이스 입력">↗ 입력 탭</button>
           </div>
         </div>
@@ -388,101 +386,7 @@
     </div>
   </div>
 
-  <!-- 모달 2: Gemini AI 설정 (공문/가정통신문 메이커와 자동 공유) -->
-  <div class="na-modal-backdrop hidden" id="aiModal">
-    <div class="na-modal">
-      <div class="na-modal-head">
-        <h3>✨ Gemini AI 생기부 도우미 설정</h3>
-        <button class="na-modal-close" data-close="aiModal">✕</button>
-      </div>
-      <div class="na-modal-body">
-        <p class="na-help-box">
-          공문/품의·가정통신문 메이커에 저장한 <strong>Gemini API 키</strong>가 자동으로 공유됩니다.<br />
-          API 키가 없어도 <strong>오프라인 초안 조합 · 엑셀 불러오기 · 3바이트 계산 · 기재금지어 검사 · 나이스 일괄 자동입력</strong>은 모두 정상 동작합니다.
-        </p>
-        <label class="na-field">
-          <span>Gemini API Key</span>
-          <div style="display:flex;gap:6px;">
-            <input type="password" id="aiApiKeyInput" class="na-input" placeholder="AIza..." autocomplete="off" style="flex:1;" />
-            <button type="button" class="na-btn na-btn-outline" id="btnFetchModels" style="white-space:nowrap;">🔄 최신 모델 조회</button>
-          </div>
-        </label>
-        <label class="na-field">
-          <span>사용 모델 <small id="aiModelStatus" style="font-weight:700;color:#2563eb;"></small></span>
-          <select id="aiModelSelect" class="na-input">
-            <option value="auto">✨ 자동 최신 모델 (권장)</option>
-            <option value="gemini-2.5-flash">gemini-2.5-flash</option>
-            <option value="gemini-2.5-pro">gemini-2.5-pro</option>
-          </select>
-        </label>
-      </div>
-      <div class="na-modal-foot">
-        <button class="na-btn na-btn-outline" data-close="aiModal">닫기</button>
-        <button class="na-btn na-btn-indigo" id="btnSaveAiSettings">설정 저장</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- 모달 3: 외부 고수준 AI 프롬프트 작성 & 생성 결과 붙여넣기 스튜디오 (개인 / 일괄) -->
-  <div class="na-modal-backdrop hidden" id="promptStudioModal">
-    <div class="na-modal na-modal-xl">
-      <div class="na-modal-head">
-        <h3>📝 외부 고수준 AI 프롬프트 스튜디오 <small class="pm-sub-tag">ChatGPT · Claude · Gemini</small></h3>
-        <button class="na-modal-close" data-close="promptStudioModal">✕</button>
-      </div>
-      <div class="na-modal-body pm-body">
-        <div class="pm-top-bar">
-          <div class="pm-seg-group" id="pmModeGroup">
-            <button type="button" class="pm-seg-btn active" data-pmode="single">👤 현재 학생 (개인)</button>
-            <button type="button" class="pm-seg-btn" data-pmode="batch">👥 전체·선택 학생 (일괄)</button>
-          </div>
-          <span class="pm-scope-pill" id="pmScopeInfo">대상: 현재 학생</span>
-          <div class="pm-opt-checks">
-            <label><input type="checkbox" id="pmIncludeExisting" /> 기존 본문 참고(다듬기)</label>
-          </div>
-        </div>
-
-        <label class="na-field">
-          <span>추가 요청·강조 지시사항 <small style="font-weight:500;color:#64748b;">(선택 · 입력 즉시 프롬프트에 반영)</small></span>
-          <input type="text" id="pmCustomInstruction" class="na-input" placeholder="예: 탐구 과정의 구체적 변화와 협업 역량을 강조하고, 진로 연계성이 드러나게 작성해 주세요." />
-        </label>
-
-        <div class="pm-two-col">
-          <div class="pm-col">
-            <div class="pm-col-head">
-              <strong>1단계 · 고수준 AI용 프롬프트</strong>
-              <div class="pm-col-actions">
-                <span class="pm-meta-badge" id="pmPromptMeta">0자</span>
-                <button type="button" class="na-btn na-btn-teal" id="btnCopyExternalPrompt">📋 프롬프트 복사</button>
-              </div>
-            </div>
-            <textarea id="pmPromptOutput" class="na-textarea pm-ta" readonly></textarea>
-            <p class="pm-tip">💡 위 프롬프트를 복사해 <strong>ChatGPT · Claude · Gemini</strong>에 붙여넣고 생성된 문구를 오른쪽 칸에 붙여넣으세요.</p>
-          </div>
-
-          <div class="pm-col">
-            <div class="pm-col-head">
-              <strong>2단계 · 생성된 문구 붙여넣기</strong>
-              <div class="pm-col-actions">
-                <span class="pm-match-badge" id="pmMatchPreview">결과 대기 중</span>
-                <button type="button" class="na-btn na-btn-outline" id="btnPasteFromClipboard">📥 클립보드 붙여넣기</button>
-              </div>
-            </div>
-            <textarea id="pmResultInput" class="na-textarea pm-ta" placeholder="외부 AI가 생성한 문구를 여기에 붙여넣으세요."></textarea>
-            <div class="pm-apply-opts">
-              <label id="pmBatchOverwriteWrap"><input type="checkbox" id="pmOnlyEmpty" /> 빈 칸인 학생만 채우기 (기존 작성 본문 보호)</label>
-            </div>
-          </div>
-        </div>
-      </div>
-      <div class="na-modal-foot">
-        <button class="na-btn na-btn-outline" data-close="promptStudioModal">닫기</button>
-        <button class="na-btn na-btn-indigo" id="btnApplyPromptResult">✅ 본문에 적용</button>
-      </div>
-    </div>
-  </div>
-
-  <script src="./ai-settings-shared.js"></script>
+  <script src="./external-ai-shared.js"></script>
   <script src="./neis-auto.js"></script>
 </body>
 </html>

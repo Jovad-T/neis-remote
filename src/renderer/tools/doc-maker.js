@@ -579,28 +579,18 @@
       $('drawerSchoolTag').textContent = parts.length > 0 ? parts.join(' · ') : '프로필 미설정';
     }
     $('savedCountBadge').textContent = String((persisted.savedTemplates || []).length);
-    const hasKey = window.GyomuAiUi
-      ? window.GyomuAiUi.hasAnyKey(persisted)
-      : Boolean((persisted.geminiApiKey || '').trim());
-    $('aiStatusDot').classList.toggle('on', hasKey);
     const pill = $('chatStatusPill');
     if (pill) {
-      pill.textContent = hasKey ? 'AI 연결' : '키 없이 규칙';
-      pill.classList.toggle('offline', !hasKey);
+      pill.textContent = '빠른+웹AI';
+      pill.classList.remove('offline');
     }
     const banner = $('chatApiBanner');
     const bannerText = $('chatApiBannerText');
     const bannerBtn = $('btnChatOpenAi');
     if (banner && bannerText && bannerBtn) {
-      banner.classList.toggle('connected', hasKey);
-      if (hasKey) {
-        const names = window.GyomuAiUi ? window.GyomuAiUi.getConnectedNames(persisted) : ['Gemini'];
-        bannerText.textContent = `✨ 멀티 AI 연결됨 (${names.join(' · ')} · 할당량 자동 전환) — 자유 대화로 공문 수정 가능`;
-        bannerBtn.textContent = '⚙ AI 설정';
-      } else {
-        bannerText.textContent = '🔑 빠른 수정은 바로 가능 · 자유 AI 대화는 Gemini·Groq·OpenRouter·DeepSeek 연결';
-        bannerBtn.textContent = '🔑 API 키 연결';
-      }
+      banner.classList.add('connected');
+      bannerText.textContent = '✨ API 키 없이 빠른 수정 즉시 반영 · 자유 수정은 Gemini·ChatGPT·Claude 프롬프트로 바로 적용';
+      bannerBtn.textContent = '✨ AI 프롬프트';
     }
   }
 
@@ -996,7 +986,7 @@
   function applyOfflineChatCommand(cmd) {
     const school = (persisted.profile && persisted.profile.schoolName) || '○○고등학교';
     if (activeType !== 'internal' && activeType !== 'external') {
-      return '현재 지출품의/계획서 모드입니다. 일반 공문 또는 대외공문 모드에서 채팅 수정을 쓰시거나, ✨ AI 설정에 Gemini API 키를 연결해 주세요!';
+      return null;
     }
     let body = forms[activeType].renderedBody || convertMemoToOfficialFormat(forms[activeType].memo, activeType === 'external');
 
@@ -1116,54 +1106,143 @@
     }
   }
 
+  function tryExtractJsonObj(raw) {
+    const cleaned = String(raw || '').replace(/\r\n/g, '\n').replace(/^```[a-zA-Z]*\n?/gm, '').replace(/\n?```$/gm, '').trim();
+    const s = cleaned.indexOf('{');
+    const e = cleaned.lastIndexOf('}');
+    if (s >= 0 && e > s) {
+      try { return JSON.parse(cleaned.slice(s, e + 1)); } catch {}
+    }
+    return null;
+  }
+
+  function openDocExternalAiStudio(initialInstruction = '') {
+    if (!window.GyomuExternalAi) {
+      showToast('외부 AI 프롬프트 모듈을 불러오지 못했습니다.', 'warn');
+      return;
+    }
+    const p = persisted.profile || {};
+    const schoolStr = [p.schoolName || '○○고등학교', p.department || ''].filter(Boolean).join(' ');
+    const meta = MODE_META[activeType] || MODE_META.internal;
+
+    const promptBuilder = (extraInstr) => {
+      const d = forms[activeType] || {};
+      const lines = [
+        `당신은 대한민국 초·중·고등학교 공문서 작성 전문가입니다. (${schoolStr})`,
+        `[문서 유형] ${meta.badge}`,
+      ];
+      if (activeType === 'pumui') {
+        lines.push(
+          '[작성 지침] 학교회계 지출품의서(제목, 예산과목, 지출사유, 집행기한, 품목 산출내역, 비고)를 현실적이고 정확하게 작성하세요.',
+          '[출력 형식] 반드시 아래 JSON 객체 하나만 출력하세요:',
+          '{"title":"품의 제목","budgetCode":"예산과목","reason":"지출사유","dueDate":"YYYY-MM-DD","items":[{"name":"품명","spec":"규격","unit":"개","qty":1,"unitPrice":10000,"note":""}],"note":"비고"}',
+          '',
+          `[현재 입력 정보]`,
+          `- 요청 메모: ${d.aiMemo || '(없음)'}`,
+          `- 제목: ${d.title || '(미정)'}`,
+          `- 예산과목: ${d.budgetCode || '(미정)'}`,
+          `- 지출사유: ${d.reason || '(미정)'}`,
+        );
+      } else if (activeType === 'plan') {
+        lines.push(
+          `[작성 지침] 학교 ${d.subMode === 'report' ? '결과보고서' : '운영 계획서'}(제목, 목적, 기간, 장소, 대상, 세부 추진 일정, 예산, 기대효과/결과, 향후계획)를 작성하세요.`,
+          '[출력 형식] 반드시 아래 JSON 객체 하나만 출력하세요:',
+          '{"title":"문서 제목","purpose":"추진 목적","period":"일시/기간","place":"장소","target":"대상","schedule":[{"time":"시간/일정","content":"세부 내용","owner":"담당"}],"budgetSummary":"예산 요약","effectOrResult":"기대효과 또는 결과","nextSteps":"향후 계획"}',
+          '',
+          '[현재 입력 정보]',
+          `- 요청 메모: ${d.aiMemo || '(없음)'}`,
+          `- 제목: ${d.title || '(미정)'}`,
+          `- 목적: ${d.purpose || '(미정)'}`,
+          `- 기간/장소/대상: ${[d.period, d.place, d.target].filter(Boolean).join(' / ') || '(미정)'}`,
+        );
+      } else {
+        const curTitle = getCurrentPaperTitle() || d.title || '';
+        const curBody = buildPlainText() || d.renderedBody || d.memo || '';
+        lines.push(
+          '[대한민국 행정업무운영편람 필수 규정]',
+          '1. 1번 항목(관련 공문이 있으면 `1. 관련: 기관명-번호(YYYY. M. D.)호.`)과 2번 본문 사이에는 빈 줄을 두지 않음.',
+          '2. 항목 계층 들여쓰기: `1.`(0칸) → `  가.`(2칸) → `    1)`(4칸) → `      가)`(6칸). 기호 뒤 1칸 띄어쓰기.',
+          '3. 날짜 표기: `2026. 4. 15.(수) 15:30 ~ 17:30`.',
+          '4. 끝 표기: 붙임이 없으면 본문 마지막 글자 뒤 2칸 띄고 `끝.`, 붙임이 있으면 본문 뒤 한 줄 띄고 `붙임  1. ... 1부.  끝.` 형식.',
+          '',
+          '[출력 형식] 인사말·설명·코드블록 없이 아래 형식으로만 출력해 주세요:',
+          '제목: 완성된 공문 제목',
+          '1. ...',
+          '2. ...',
+          '',
+          '[현재 문서 내용 / 메모]',
+          `제목: ${curTitle || '(미입력)'}`,
+          curBody || d.memo || '(메모 없음)',
+        );
+      }
+      if (extraInstr) {
+        lines.push('', `[교사 추가 요청·수정 지시사항] ${extraInstr}`);
+      }
+      return lines.join('\n');
+    };
+
+    window.GyomuExternalAi.openStudioModal({
+      title: `외부 AI 프롬프트 스튜디오 — ${meta.badge}`,
+      initialInstruction,
+      instructionPlaceholder: '예: 일시를 16:00으로 바꾸고, 더 정중한 공문체로 다듬으며 붙임에 참가명단 서식을 추가해 주세요.',
+      applyLabel: '✅ 공문 용지에 적용',
+      api,
+      showToast,
+      promptBuilder,
+      onApply: (raw) => {
+        const cleaned = String(raw || '').replace(/\r\n/g, '\n').replace(/^```[a-zA-Z]*\n?/gm, '').replace(/\n?```$/gm, '').trim();
+        const json = tryExtractJsonObj(cleaned);
+        if (activeType === 'pumui' || activeType === 'plan') {
+          if (json) {
+            applyStructuredAiResult(activeType, json);
+          } else if (activeType === 'pumui') {
+            forms.pumui.reason = cleaned;
+          } else {
+            forms.plan.purpose = cleaned;
+          }
+          renderForm();
+          renderPaper();
+          showToast('외부 AI 답변을 문서에 반영했습니다!', 'success');
+          return true;
+        }
+        if (json && (json.title || json.body)) {
+          if (json.title) forms[activeType].title = String(json.title).trim();
+          const combined = `${json.body || ''}${json.attachments ? `\n\n붙임  ${json.attachments}` : ''}`;
+          if (combined.trim()) forms[activeType].renderedBody = normalizeOfficialRules(combined);
+        } else {
+          const ls = cleaned.split('\n');
+          const firstTitleM = ls[0] && ls[0].match(/^(?:\*{0,2})?(?:제\s*목|제목)\s*[:：]\s*(.+?)(?:\*{0,2})?$/);
+          if (firstTitleM) {
+            forms[activeType].title = firstTitleM[1].trim();
+            ls.shift();
+          }
+          const bodyStr = ls.join('\n').trim();
+          if (bodyStr) {
+            forms[activeType].renderedBody = normalizeOfficialRules(bodyStr);
+          }
+        }
+        renderForm();
+        renderPaper();
+        showToast('외부 AI 답변을 행정 규정에 맞춰 공문 용지에 반영했습니다!', 'success');
+        return true;
+      },
+    });
+  }
+
   async function handleChatSend(rawCmd) {
     const cmd = String(rawCmd || $('chatInput').value || '').trim();
     if (!cmd) return;
     $('chatInput').value = '';
     appendChatBubble('user', cmd);
 
-    const hasKey = window.GyomuAiUi
-      ? window.GyomuAiUi.hasAnyKey(persisted)
-      : Boolean((persisted.geminiApiKey || '').trim());
-    if (!hasKey) {
-      const reply = applyOfflineChatCommand(cmd);
+    const reply = applyOfflineChatCommand(cmd);
+    const handledOffline = reply && !/API 키|직접 클릭|이해하지/.test(reply);
+    if (handledOffline) {
       appendChatBubble('bot', reply);
       return;
     }
-
-    const sendBtn = $('btnChatSend');
-    sendBtn.disabled = true;
-    sendBtn.textContent = '수정 중…';
-    try {
-      const currentData = (activeType === 'pumui' || activeType === 'plan')
-        ? forms[activeType]
-        : { title: getCurrentPaperTitle(), body: buildPlainText() };
-      const res = await api.generateAi({
-        docType: activeType,
-        prompt: cmd,
-        profile: persisted.profile,
-        currentData,
-        mode: 'chat',
-      });
-      if (res && res.ok && res.data) {
-        if (activeType === 'pumui' || activeType === 'plan') {
-          applyStructuredAiResult(activeType, res.data);
-        } else {
-          if (res.data.title) forms[activeType].title = res.data.title;
-          if (res.data.body) {
-            forms[activeType].renderedBody = normalizeOfficialRules(res.data.body);
-          }
-        }
-        renderForm();
-        renderPaper();
-        appendChatBubble('bot', res.data.reply || '요청하신 내용을 반영해 수정했습니다!');
-      } else {
-        appendChatBubble('bot', (res && res.error) || 'AI 수정에 실패해 오프라인 규칙으로 시도합니다.');
-      }
-    } finally {
-      sendBtn.disabled = false;
-      sendBtn.textContent = '보내기';
-    }
+    appendChatBubble('bot', '자유로운 문장 수정·작성은 외부 웹 AI(Gemini · ChatGPT · Claude) 프롬프트 창에서 바로 처리할 수 있습니다! 프롬프트를 준비해 드렸습니다.');
+    openDocExternalAiStudio(cmd);
   }
 
   // ==================== 보관함 / 최근 이력 ====================
@@ -1245,113 +1324,24 @@
     });
 
     // [⇄ 공문 서식 / 품의서 / 계획서 초안 생성하기]
-    $('btnGenerateDraft').addEventListener('click', async () => {
-      const btn = $('btnGenerateDraft');
-      const hasApiKey = window.GyomuAiUi
-        ? window.GyomuAiUi.hasAnyKey(persisted)
-        : Boolean((persisted.geminiApiKey || '').trim());
-
+    $('btnGenerateDraft').addEventListener('click', () => {
       if (activeType === 'pumui' || activeType === 'plan') {
         const d = forms[activeType];
         const aiMemo = String(d.aiMemo || '').trim();
-        const promptParts = [];
-        if (aiMemo) promptParts.push(`요청 메모: ${aiMemo}`);
-        if (d.title) promptParts.push(`제목: ${d.title}`);
-        if (activeType === 'pumui') {
-          if (d.budgetCode) promptParts.push(`예산과목: ${d.budgetCode}`);
-          if (d.reason) promptParts.push(`지출사유: ${d.reason}`);
-          if (d.dueDate) promptParts.push(`집행기한: ${d.dueDate}`);
-          const validIts = (d.items || []).filter((it) => it && String(it.name || '').trim());
-          if (validIts.length > 0) promptParts.push(`기존 품목 참고: ${JSON.stringify(validIts)}`);
-        } else {
-          promptParts.push(`문서 성격: ${d.subMode === 'report' ? '결과보고서(report)' : '운영 계획서(plan)'}`);
-          if (d.purpose) promptParts.push(`목적: ${d.purpose}`);
-          if (d.period) promptParts.push(`일시/기간: ${d.period}`);
-          if (d.place) promptParts.push(`장소: ${d.place}`);
-          if (d.target) promptParts.push(`대상: ${d.target}`);
-          if (d.budgetSummary) promptParts.push(`예산: ${d.budgetSummary}`);
-        }
-
-        if (!hasApiKey) {
-          renderPaper();
-          showToast(
-            aiMemo
-              ? 'AI 자동 작성을 사용하려면 좌측 하단 [✨ AI]에서 무료 Gemini API 키를 연결해 주세요!'
-              : '오른쪽 A4 미리보기에 반영했습니다! (좌측 하단 [✨ AI] 키 연결 시 AI 자동 작성 가능)',
-            aiMemo ? 'warn' : 'success',
-          );
+        renderPaper();
+        if (aiMemo) {
+          openDocExternalAiStudio(aiMemo);
           return;
         }
-
-        if (promptParts.length === 0 || (activeType === 'plan' && promptParts.length === 1 && !aiMemo && !d.title && !d.purpose)) {
-          showToast('AI 요청 메모나 제목을 먼저 입력해 주세요.', 'warn');
-          return;
-        }
-
-        btn.disabled = true;
-        btn.textContent = activeType === 'pumui'
-          ? '✨ AI가 지출품의서와 품목 산출표를 작성 중…'
-          : '✨ AI가 계획서와 세부 추진 일정표를 작성 중…';
-        try {
-          const res = await api.generateAi({
-            docType: activeType,
-            prompt: promptParts.join('\n'),
-            profile: persisted.profile,
-            currentData: d,
-            mode: 'draft',
-          });
-          if (res && res.ok && res.data) {
-            applyStructuredAiResult(activeType, res.data);
-            renderForm();
-            renderPaper();
-            showToast(
-              activeType === 'pumui'
-                ? `AI(${res.model})가 지출품의서와 품목표를 작성했습니다!`
-                : `AI(${res.model})가 계획서와 세부 일정표를 작성했습니다!`,
-              'success',
-            );
-          } else {
-            showToast((res && res.error) || 'AI 초안 생성에 실패했습니다.', 'warn');
-          }
-        } finally {
-          btn.disabled = false;
-          btn.textContent = (MODE_META[activeType] || MODE_META.internal).cta;
-        }
+        showToast('오른쪽 A4 미리보기에 반영했습니다! (고품질 AI 작성은 좌측 [✨ AI프롬] 이용)', 'success');
         return;
       }
 
       const memo = (forms[activeType].memo || '').trim();
       const title = (forms[activeType].title || '').trim();
       if (!memo && !title) {
-        showToast('제목이나 대략적인 메모를 먼저 입력하거나 [🪄 예시 채우기]를 눌러 보세요.', 'warn');
+        showToast('제목이나 대략적인 메모를 먼저 입력하거나 [🪄 예시]를 눌러 보세요.', 'warn');
         return;
-      }
-
-      // Gemini API 키가 있으면 AI로 고품질 생성, 없으면 즉시 오프라인 행정규정 자동 변환!
-      if (hasApiKey) {
-        btn.disabled = true;
-        btn.textContent = '✨ AI가 공문 서식(1. 가. 1))으로 초안을 작성 중…';
-        try {
-          const res = await api.generateAi({
-            docType: activeType,
-            prompt: `제목: ${title}\n내용 메모:\n${memo}`,
-            profile: persisted.profile,
-            currentData: forms[activeType],
-            mode: 'draft',
-          });
-          if (res && res.ok && res.data) {
-            if (res.data.title) forms[activeType].title = res.data.title;
-            const combined = `${res.data.body || ''}${res.data.attachments ? `\n\n붙임  ${res.data.attachments}` : ''}`;
-            forms[activeType].renderedBody = normalizeOfficialRules(combined);
-            renderForm();
-            renderPaper();
-            showToast(`AI(${res.model})가 공문 초안을 생성했습니다!`, 'success');
-            return;
-          }
-        } finally {
-          btn.disabled = false;
-          btn.textContent = (MODE_META[activeType] || MODE_META.internal).cta;
-        }
       }
 
       forms[activeType].renderedBody = convertMemoToOfficialFormat(memo, activeType === 'external');
@@ -1525,67 +1515,12 @@
       showToast('우리 학교·기안자 프로필을 저장했습니다!', 'success');
     });
     $('btnOpenLibrary').addEventListener('click', () => { renderLibraryLists(); $('libraryModal').classList.remove('hidden'); });
-    const populateModelSelect = (liveModels = [], selectedVal = 'auto', recommended = '') => {
-      const sel = $('aiModelSelect');
-      if (!sel) return;
-      const autoLabel = recommended
-        ? `✨ 자동 최신 모델 (현재 최신: ${recommended} · 권장)`
-        : '✨ 자동 최신 모델 (항상 최신 Gemini 자동 선택 · 권장)';
-      sel.innerHTML = `<option value="auto">${escHtml(autoLabel)}</option>`;
-      const list = liveModels.length > 0
-        ? liveModels
-        : [
-          { id: 'gemini-2.5-flash', displayName: 'Gemini 2.5 Flash' },
-          { id: 'gemini-2.5-pro', displayName: 'Gemini 2.5 Pro' },
-          { id: 'gemini-2.0-flash', displayName: 'Gemini 2.0 Flash' },
-        ];
-      list.forEach((m) => {
-        const opt = document.createElement('option');
-        opt.value = m.id;
-        opt.textContent = m.displayName && m.displayName !== m.id ? `${m.id} (${m.displayName})` : m.id;
-        sel.appendChild(opt);
-      });
-      sel.value = Array.from(sel.options).some((o) => o.value === selectedVal) ? selectedVal : 'auto';
-    };
 
-    const refreshLiveModels = async (keyOverride = null, forceRefresh = false) => {
-      const key = (keyOverride !== null ? keyOverride : $('aiApiKeyInput').value).trim();
-      const statusEl = $('aiModelStatus');
-      if (!key) {
-        if (statusEl) statusEl.textContent = '';
-        populateModelSelect([], persisted.geminiModel || 'auto');
-        return null;
-      }
-      if (statusEl) statusEl.textContent = '최신 모델 조회 중…';
-      const btn = $('btnFetchModels');
-      if (btn) btn.disabled = true;
-      try {
-        const res = await api.listModels({ apiKey: key, forceRefresh });
-        if (res && res.ok && Array.isArray(res.models) && res.models.length > 0) {
-          populateModelSelect(res.models, $('aiModelSelect').value || persisted.geminiModel || 'auto', res.recommended);
-          if (statusEl) statusEl.textContent = `최신 ${res.models.length}개 동기화됨 (추천: ${res.recommended})`;
-          return res;
-        }
-        if (statusEl) statusEl.textContent = (res && res.error) ? `조회 실패: ${res.error}` : '';
-        return res;
-      } finally {
-        if (btn) btn.disabled = false;
-      }
-    };
-
-    // 멀티 AI 설정 모달 (Gemini · Groq · OpenRouter · DeepSeek · OpenAI · 모든 메이커 자동 공유)
-    if (window.GyomuAiUi) {
-      window.GyomuAiUi.bindModal({
-        api,
-        getPersisted: () => persisted,
-        setPersisted: (nextState) => { persisted = nextState; },
-        onSaved: () => { renderHeaderStatus(); },
-        showToast,
-        modalId: 'aiModal',
-        openButtonIds: ['btnOpenAiSettings', 'btnChatOpenAi'],
-        studioLabel: '공문/품의 메이커',
-      });
-    }
+    // 외부 웹 AI 프롬프트 스튜디오 (Gemini · ChatGPT · Claude — API 키 불필요)
+    ['btnOpenAiSettings', 'btnChatOpenAi'].forEach((id) => {
+      const el = $(id);
+      if (el) el.addEventListener('click', () => openDocExternalAiStudio(''));
+    });
   }
 
   async function init() {

@@ -122,6 +122,14 @@ const tabs = new Map(); // tabId -> { id, key, title, url, isService, view, canG
 const recentDownloads = []; // 최근 다운로드 목록 (최대 20건, 최신순)
 const hookedDownloadSessions = new WeakSet();
 
+// 외부 웹 AI(Gemini·ChatGPT·Claude) 임베디드 패널 (도구 화면 오른쪽에 네이티브 뷰를 겹쳐 표시)
+const { createExternalAiPanel } = require('./externalAiPanel');
+const externalAiPanel = createExternalAiPanel({
+  getMainWindow: () => mainWindow,
+  getTab: (id) => tabs.get(id),
+  canShow: (ownerId) => windowMode === 'expanded' && !isModalOpen && activeTabId === ownerId,
+});
+
 const keepAliveStatus = {
   enabled: true,
   lastCheckAt: null,
@@ -472,6 +480,7 @@ function layoutActiveView() {
       tab.view.setVisible(false);
     }
   }
+  externalAiPanel.reposition();
 }
 
 function getServiceUrl(serviceKey) {
@@ -887,6 +896,7 @@ function createOrFocusToolTab({ id, title, htmlPath, preloadPath }) {
 function closeTab(tabId) {
   const tab = tabs.get(tabId);
   if (!tab) return;
+  externalAiPanel.onTabClosed(tabId);
   try {
     mainWindow.contentView.removeChildView(tab.view);
     if (!tab.view.webContents.isDestroyed()) {
@@ -1194,6 +1204,24 @@ function startUpdateCheckScheduler() {
   }, 2 * 60 * 60 * 1000);
 }
 
+function applyAutoLaunchSetting(enabled) {
+  if (process.argv.includes('--smoke-test')) return { ok: true, skipped: true };
+  if (process.platform !== 'win32' && process.platform !== 'darwin') return { ok: false };
+  try {
+    const launchArgs = app.isPackaged ? ['--autostart'] : [app.getAppPath(), '--autostart'];
+    app.setLoginItemSettings({
+      openAtLogin: Boolean(enabled),
+      path: process.execPath,
+      args: launchArgs,
+    });
+    return { ok: true, openAtLogin: Boolean(enabled) };
+  } catch (err) {
+    return { ok: false, error: err && err.message ? err.message : '자동 실행 등록 실패' };
+  }
+}
+
+let refreshTrayMenu = () => {};
+
 function createTray() {
   const icon = createAppIcon(true);
   tray = new Tray(icon);
@@ -1226,6 +1254,24 @@ function createTray() {
       label: '로그인 유지 지금 연장 시도',
       click: () => runKeepAliveAcrossServices(true),
     },
+    {
+      label: 'Windows 시작 시 자동 실행',
+      type: 'checkbox',
+      checked: Boolean(store && store.getAll().autoLaunchAtLogin),
+      click: (menuItem) => {
+        const next = Boolean(menuItem.checked);
+        store.update({ autoLaunchAtLogin: next });
+        const r = applyAutoLaunchSetting(next);
+        refreshTrayMenu();
+        broadcastState(true);
+        sendToast(
+          r.ok
+            ? (next ? 'Windows 시작 시 교무ON이 자동 실행되도록 설정했습니다.' : 'Windows 시작 시 자동 실행을 해제했습니다.')
+            : `자동 실행 설정 실패: ${r.error || ''}`,
+          r.ok ? 'info' : 'warn',
+        );
+      },
+    },
     { type: 'separator' },
     {
       label: '완전히 종료',
@@ -1236,7 +1282,13 @@ function createTray() {
     },
   ]);
 
-  tray.setContextMenu(buildMenu());
+  refreshTrayMenu = () => {
+    try {
+      if (tray && !tray.isDestroyed()) tray.setContextMenu(buildMenu());
+    } catch {}
+  };
+
+  refreshTrayMenu();
   tray.on('click', () => {
     if (!mainWindow) return;
     if (mainWindow.isVisible()) {
@@ -1852,6 +1904,17 @@ function registerIpcHandlers() {
     }
     keepAliveStatus.enabled = Boolean(updated.keepAlive && updated.keepAlive.enabled);
 
+    if (patch && Object.prototype.hasOwnProperty.call(patch, 'autoLaunchAtLogin')) {
+      const r = applyAutoLaunchSetting(updated.autoLaunchAtLogin);
+      refreshTrayMenu();
+      sendToast(
+        r.ok
+          ? (updated.autoLaunchAtLogin ? 'Windows 시작 시 교무ON이 자동 실행되도록 설정했습니다.' : 'Windows 시작 시 자동 실행을 해제했습니다.')
+          : `자동 실행 설정 실패: ${r.error || ''}`,
+        r.ok ? 'success' : 'warn',
+      );
+    }
+
     if (mainWindow && !mainWindow.isDestroyed()) {
       if (windowMode === 'mini' || windowMode === 'fold') {
         mainWindow.setAlwaysOnTop(Boolean(updated.alwaysOnTop), 'screen-saver');
@@ -1868,6 +1931,8 @@ function registerIpcHandlers() {
 
   ipcMain.handle('config:reset', () => {
     const reset = store.resetDefaults();
+    applyAutoLaunchSetting(Boolean(reset.autoLaunchAtLogin));
+    refreshTrayMenu();
     applyWindowMode('expanded');
     broadcastState();
     sendToast('모든 설정과 버튼 구성을 기본값으로 초기화했습니다.', 'info');
@@ -2876,6 +2941,68 @@ function registerIpcHandlers() {
     return { ok: true, state: next };
   });
 
+  // 공용 외부 AI 사이트(Gemini · ChatGPT · Claude) 원클릭 복사 + 브라우저 열기 & 클립보드 도우미
+  const EXTERNAL_AI_URLS = {
+    gemini: { label: 'Gemini', url: 'https://gemini.google.com/app' },
+    chatgpt: { label: 'ChatGPT', url: 'https://chatgpt.com/' },
+    claude: { label: 'Claude', url: 'https://claude.ai/new' },
+    perplexity: { label: 'Perplexity', url: 'https://www.perplexity.ai/' },
+  };
+
+  ipcMain.handle('tools:copyText', (_e, text) => {
+    clipboard.writeText(String(text || ''));
+    return { ok: true };
+  });
+
+  ipcMain.handle('tools:readClipboard', () => ({
+    ok: true,
+    text: clipboard.readText() || '',
+  }));
+
+  // 임베디드 웹 AI 패널: 도구 화면 오른쪽에 Gemini/ChatGPT/Claude를 바로 띄움
+  const findOwnerTabId = (sender) => {
+    for (const [id, tab] of tabs.entries()) {
+      try {
+        if (tab.view && tab.view.webContents && tab.view.webContents.id === sender.id) return id;
+      } catch {
+        // ignore
+      }
+    }
+    return null;
+  };
+  ipcMain.handle('extAi:show', (e, payload = {}) => {
+    const tabId = findOwnerTabId(e.sender);
+    if (!tabId) return { ok: false, error: '도구 탭을 찾지 못했습니다.' };
+    return externalAiPanel.show({ tabId, provider: payload.provider, rect: payload.rect });
+  });
+  ipcMain.handle('extAi:setRect', (_e, payload = {}) => {
+    externalAiPanel.setRect(payload.rect);
+    return { ok: true };
+  });
+  ipcMain.handle('extAi:hide', () => {
+    externalAiPanel.hide();
+    return { ok: true };
+  });
+  ipcMain.handle('extAi:insertPrompt', (_e, payload = {}) => externalAiPanel.insertPrompt(payload));
+  ipcMain.handle('extAi:grabAnswer', (_e, payload = {}) => externalAiPanel.grabAnswer(payload));
+  ipcMain.handle('extAi:reload', (_e, payload = {}) => externalAiPanel.reload(payload));
+  ipcMain.handle('extAi:openBrowser', (_e, payload = {}) => externalAiPanel.openInBrowser(payload));
+
+  ipcMain.handle('tools:openExternalAi', async (_e, payload = {}) => {
+    const providerKey = String((payload && payload.provider) || 'gemini').toLowerCase();
+    const entry = EXTERNAL_AI_URLS[providerKey] || EXTERNAL_AI_URLS.gemini;
+    const promptText = String((payload && payload.promptText) || '');
+    if (promptText) {
+      clipboard.writeText(promptText);
+    }
+    try {
+      await shell.openExternal(entry.url);
+      return { ok: true, provider: providerKey, label: entry.label, url: entry.url, copied: Boolean(promptText) };
+    } catch (err) {
+      return { ok: false, error: err && err.message ? err.message : '브라우저를 열지 못했습니다.' };
+    }
+  });
+
   ipcMain.handle('neisAuto:copyText', (_e, text) => {
     clipboard.writeText(String(text || ''));
     return { ok: true };
@@ -3757,6 +3884,10 @@ app.on('certificate-error', (event, _webContents, url, _error, _certificate, cal
 
 app.whenReady().then(() => {
   store = new ConfigStore(app.getPath('userData'));
+  // Windows 시작 시 자동 실행 설정이 켜져 있으면 최신 실행 파일 경로로 동기화
+  if (store.getAll().autoLaunchAtLogin) {
+    applyAutoLaunchSetting(true);
+  }
   attachDownloadListenerToSession(session.fromPartition(PARTITION));
   attachDownloadListenerToSession(session.defaultSession);
   registerIpcHandlers();
@@ -3768,6 +3899,7 @@ app.whenReady().then(() => {
 
 app.on('before-quit', () => {
   isQuitting = true;
+  try { externalAiPanel.destroy(); } catch {}
   if (keepAliveTimer) clearInterval(keepAliveTimer);
   if (updateCheckTimer) clearInterval(updateCheckTimer);
 });

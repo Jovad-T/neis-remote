@@ -53,9 +53,6 @@
   let linkedNugaExpanded = false;
 
   const $ = (id) => document.getElementById(id);
-  const hasAiKey = () => (window.GyomuAiUi
-    ? window.GyomuAiUi.hasAnyKey(persisted)
-    : Boolean((persisted.geminiApiKey || '').trim()));
 
   function showToast(msg, type = 'info') {
     const el = $('naToast');
@@ -973,9 +970,6 @@
       openAuditTab('all');
     });
     nav.appendChild(auditBtn);
-
-    const dot = $('aiStatusDot');
-    if (dot) dot.classList.toggle('on', hasAiKey());
   }
 
   async function openAuditTab(scope = null) {
@@ -1429,6 +1423,7 @@
         selectedIdx = idx;
         renderRosterTable();
         renderDetailPanel();
+        if (window.GyomuExternalAi && window.GyomuExternalAi.isOpen()) window.GyomuExternalAi.refresh();
       });
 
       tr.querySelector('.row-chk').addEventListener('change', (e) => {
@@ -1570,58 +1565,7 @@
     }
   }
 
-  // ==================== 핵심 액션: AI 생성 / 나이스 입력 ====================
-  async function runAiForStudent(idx, action) {
-    const rows = getRows();
-    const st = rows[idx];
-    if (!st) return false;
-
-    if (action === 'generate' && !(st.keywords || '').trim() && !(st.text || '').trim()) {
-      showToast('관찰 키워드나 활동 메모를 먼저 입력해 주세요.', 'warn');
-      return false;
-    }
-    if ((action === 'trim' || action === 'polish') && !(st.text || '').trim()) {
-      showToast('다듬을 나이스 입력 본문이 비어 있습니다.', 'warn');
-      return false;
-    }
-
-    if (!hasAiKey()) {
-      if (action === 'generate') {
-        st.text = buildOfflineDraft(st);
-        scheduleSave();
-        renderRosterTable();
-        renderDetailPanel();
-        showToast('오프라인 초안을 생성했습니다! (자연스러운 AI 작성은 좌측 하단 ✨ AI 키 연결)', 'success');
-        return true;
-      }
-      showToast('AI 축약/순화는 좌측 하단 [✨ AI]에서 Gemini · Groq · OpenRouter · DeepSeek 중 하나 이상의 API 키를 연결해 주세요.', 'warn');
-      return false;
-    }
-
-    const res = await api.generateAi({
-      action,
-      mode: activeMode,
-      subArea: persisted.creativeSubArea || 'auto',
-      subject: persisted.subjectName || '',
-      maxBytes: getMaxBytes(),
-      student: st,
-      extraInstruction: '',
-      nugaLogs: [],
-    });
-
-    if (res && res.ok && res.text) {
-      st.text = res.text;
-      scheduleSave();
-      renderRosterTable();
-      renderDetailPanel();
-      if (res.switchedFrom) {
-        showToast(`🔄 할당량·오류로 [${res.model}](으)로 자동 전환해 생성했습니다!`, 'info');
-      }
-      return true;
-    }
-    showToast((res && res.error) || 'AI 생성에 실패했습니다.', 'error');
-    return false;
-  }
+  // ==================== 핵심 액션: 오프라인 초안 / 나이스 입력 ====================
 
   async function pushSingleStudent(idx) {
     const rows = getRows();
@@ -1775,11 +1719,12 @@
 
     // 키보드 좌우 방향키(←/→)로 이전/다음 학생 빠른 전환 (입력창 편집 중에는 Alt+← / Alt+→)
     document.addEventListener('keydown', (e) => {
-      const modalOpen = ['pasteModal', 'aiModal', 'promptStudioModal'].some((id) => $(id) && !$(id).classList.contains('hidden'));
+      const pasteOpen = Boolean($('pasteModal') && !$('pasteModal').classList.contains('hidden'));
+      const dockOpen = Boolean(window.GyomuExternalAi && window.GyomuExternalAi.isOpen());
+      const modalOpen = pasteOpen || dockOpen;
       if (e.key === 'Escape' && modalOpen) {
-        ['pasteModal', 'aiModal', 'promptStudioModal'].forEach((id) => {
-          if ($(id)) $(id).classList.add('hidden');
-        });
+        if (pasteOpen) $('pasteModal').classList.add('hidden');
+        if (dockOpen) window.GyomuExternalAi.closeDock();
         return;
       }
       if (modalOpen) return;
@@ -2121,13 +2066,8 @@
       showToast('키워드 기반 오프라인 초안을 작성했습니다!', 'success');
     });
 
-    $('btnAiGenerateOne').addEventListener('click', async () => {
-      const btn = $('btnAiGenerateOne');
-      btn.disabled = true;
-      try {
-        const ok = await runAiForStudent(selectedIdx, 'generate');
-        if (ok) showToast('문구 생성을 완료했습니다!', 'success');
-      } finally { btn.disabled = false; }
+    $('btnAiGenerateOne').addEventListener('click', () => {
+      openPromptStudio('single', 'generate');
     });
 
     $('btnFixOneTypos').addEventListener('click', async () => {
@@ -2165,10 +2105,16 @@
       }
     });
 
-    // ==================== 외부 고수준 AI 프롬프트 스튜디오 (개인 / 일괄) ====================
+    // ==================== 외부 웹 AI 프롬프트 스튜디오 (개인 / 일괄 · 작성/축약/순화/교정) ====================
     let promptStudioMode = 'single'; // 'single' | 'batch'
+    let promptStudioTask = 'generate'; // 'generate' | 'trim' | 'polish' | 'proofread'
+    let promptAuditTarget = null; // 생기부 점검기에서 열었을 때 대상 auditItem
+    const pmState = { includeExisting: false, onlyEmpty: false };
 
     const getPromptTargetAreaLabel = () => {
+      if (promptAuditTarget) {
+        return promptAuditTarget.modeFullName || promptAuditTarget.modeName || '학교생활기록부';
+      }
       const meta = getActiveModeMeta();
       const subMap = { auto: '자율·자치활동', club: '동아리활동', career: '진로활동' };
       if (activeMode === 'setuk') {
@@ -2186,25 +2132,42 @@
       return meta.name || '학교생활기록부';
     };
 
+    const getPromptTargetMaxBytes = () => (promptAuditTarget && promptAuditTarget.maxBytes) || getMaxBytes();
+
     const getPromptBatchTargetIndices = () => {
       const rows = getRows();
       if (checkedSet.size > 0) return Array.from(checkedSet).sort((a, b) => a - b).filter((i) => rows[i]);
       return rows.map((_, i) => i);
     };
 
-    const buildExternalAiPrompt = () => {
+    const getTaskDirective = (task, maxB, approxChars, targetMinChars, targetMaxChars) => {
+      if (task === 'trim') {
+        return `[작업 목표: 바이트 축약] 기존 작성 본문의 핵심 역량과 구체적 활동 사례는 최대한 살리면서, 반드시 4세대 나이스 3바이트 기준 ${maxB.toLocaleString('ko-KR')} Byte(한글 약 ${approxChars}자, 권장 ${targetMinChars}~${targetMaxChars}자) 이내로 자연스럽게 압축·축약해 주세요.`;
+      }
+      if (task === 'polish') {
+        return '[작업 목표: 기재금지어 순화 및 문체 다듬기] 기존 본문에서 교육부 기재금지 항목(대학명·공인어학시험·교외수상·기업/상호명·사교육·부모직업·학생실명)을 자연스러운 일반 표현으로 순화하고, 모든 문장을 객관적 관찰 명사형 종결어미(~함., ~임., ~보임., ~드러남.)로 품격 있게 다듬어 주세요.';
+      }
+      if (task === 'proofread') {
+        return '[작업 목표: 정밀 맞춤법·오타·문맥·기재요령 검수 및 교정] 기존 본문의 한국어 맞춤법·오타·띄어쓰기·조사 중복·비문·타인 실명 혼입·기재금지어·어미 오류를 모두 찾아 완벽하게 교정한 최종 문구를 작성해 주세요.';
+      }
+      return `[작업 목표: 생기부 문구 작성] 학생의 관찰 키워드·활동 메모를 바탕으로 구체적인 활동 과정, 태도, 성장과 발전 가능성이 생생하게 드러나는 생기부 문구를 작성해 주세요 (권장 분량: 공백 포함 약 ${targetMinChars}~${targetMaxChars}자).`;
+    };
+
+    const buildExternalAiPrompt = (customNoteArg = '') => {
       const rows = getRows();
-      const maxB = getMaxBytes();
+      const maxB = getPromptTargetMaxBytes();
       const approxChars = Math.floor(maxB / 3);
       const targetMinChars = Math.max(60, Math.floor(approxChars * 0.78));
       const targetMaxChars = Math.max(80, Math.floor(approxChars * 0.92));
       const areaLabel = getPromptTargetAreaLabel();
-      const includeExisting = $('pmIncludeExisting') ? $('pmIncludeExisting').checked : false;
-      const customNote = ($('pmCustomInstruction') ? $('pmCustomInstruction').value : '').trim();
+      const isEditTask = promptStudioTask !== 'generate';
+      const includeExisting = isEditTask || pmState.includeExisting;
+      const customNote = String(customNoteArg || '').trim();
 
       const commonRules = [
         `[작성 대상] ${areaLabel}`,
-        `[4세대 나이스 용량 제한] 최대 ${maxB.toLocaleString('ko-KR')} Byte (한글 3B / 영문·공백 1B / 줄바꿈 2B 기준, 한글 약 ${approxChars}자 이내 — 절대 초과 금지! 권장 분량: 공백 포함 약 ${targetMinChars}~${targetMaxChars}자)`,
+        getTaskDirective(promptStudioTask, maxB, approxChars, targetMinChars, targetMaxChars),
+        `[4세대 나이스 용량 제한] 최대 ${maxB.toLocaleString('ko-KR')} Byte (한글 3B / 영문·공백 1B / 줄바꿈 2B 기준, 한글 약 ${approxChars}자 이내 — 절대 초과 금지!)`,
         '',
         '[교육부 학교생활기록부 기재요령 필수 준수사항]',
         '1. 기재 금지 항목 절대 미포함: 특정 대학명, 공인어학시험(TOEIC/TOEFL/TEPS 등), 교외 대회·수상, 논문·특허·도서 출간, 모의고사·수능 등급/점수, 특정 기업·상호·브랜드명, 사교육(학원·과외·인강), 부모·친인척의 직업 및 사회·경제적 지위 암시 표현.',
@@ -2218,17 +2181,32 @@
         commonRules.push(`5. 교사 추가 지시사항: ${customNote}`);
       }
 
-      if (promptStudioMode === 'single') {
-        const st = rows[selectedIdx];
+      if (promptStudioMode === 'single' || promptAuditTarget) {
+        let st = null;
+        let issueHint = '';
+        if (promptAuditTarget) {
+          const arr = (persisted.datasets && persisted.datasets[promptAuditTarget.modeId]) || [];
+          st = arr[promptAuditTarget.rowIdx] || promptAuditTarget;
+          issueHint = (promptAuditTarget.issues || []).map((x) => `${x.category}${x.match ? `(${x.match})` : ''}`).join(', ');
+        } else {
+          st = rows[selectedIdx];
+        }
         if (!st) return '학생을 먼저 선택하거나 명렬을 불러와 주세요.';
         const idTitle = formatStudentNoTitle(st) || `${st.no || selectedIdx + 1}번`;
+        const curText = String(st.text || '').trim();
+        const curBytes = calcNeisBytes(curText);
         const dataLines = [
           '',
           `[학생 참고 자료 — ${idTitle} / 성명: ${st.name || '미입력'} (※ 성명은 본문에 기재 금지)]`,
-          `- 관찰 키워드·활동 메모: ${(st.keywords || '').trim() || '(미입력)'}`,
         ];
-        if (includeExisting && (st.text || '').trim()) {
-          dataLines.push(`- 기존 작성 본문 (참고하여 더 구체적이고 세련되게 보완·개선):\n  ${st.text.trim()}`);
+        if (!isEditTask || (st.keywords || '').trim()) {
+          dataLines.push(`- 관찰 키워드·활동 메모: ${(st.keywords || '').trim() || '(미입력)'}`);
+        }
+        if (issueHint) {
+          dataLines.push(`- 자동 점검에서 탐지된 의심 항목: ${issueHint}`);
+        }
+        if (includeExisting && curText) {
+          dataLines.push(`- 기존 작성 본문 (현재 ${curBytes.toLocaleString('ko-KR')} / ${maxB.toLocaleString('ko-KR')} Byte):\n  ${curText}`);
         }
         dataLines.push(
           '',
@@ -2253,19 +2231,20 @@
         '',
         '※ 위 형식 외에 인사말·요약·글자수 표기·코드블록(```)은 출력하지 마세요.',
         '',
-        `[학생별 관찰 자료 — 총 ${indices.length}명]`,
+        `[학생별 자료 — 총 ${indices.length}명]`,
       ];
       indices.forEach((idx) => {
         const st = rows[idx];
         const noStr = formatStudentNo(st) || String(st.no || idx + 1).trim();
         const nmStr = String(st.name || `학생${noStr}`).trim();
         const kw = (st.keywords || '').trim();
+        const curText = (st.text || '').trim();
         lines.push(`\n[${noStr}|${nmStr}]`);
         if (kw) lines.push(`- 관찰 키워드: ${kw}`);
-        if (includeExisting && (st.text || '').trim()) {
-          lines.push(`- 기존 본문(보완 참고): ${st.text.trim()}`);
+        if (includeExisting && curText) {
+          lines.push(`- 기존 본문(${calcNeisBytes(curText)}B): ${curText}`);
         }
-        if (!kw && !(includeExisting && (st.text || '').trim())) {
+        if (!kw && !(includeExisting && curText)) {
           lines.push('- 관찰 키워드: (미입력 — 교과/학급 기본 성실 참여 중심으로 자연스럽게 작성)');
         }
       });
@@ -2275,6 +2254,13 @@
     const cleanSingleAiResult = (rawText) => {
       let s = String(rawText || '').replace(/\r\n/g, '\n').trim();
       s = s.replace(/^```[a-zA-Z]*\n?/, '').replace(/\n?```$/, '').trim();
+      // JSON 형태({"text":"..."})로 붙여넣었을 때도 자동 추출
+      if (s.startsWith('{') && s.endsWith('}')) {
+        try {
+          const obj = JSON.parse(s);
+          if (obj && typeof obj.text === 'string' && obj.text.trim()) s = obj.text.trim();
+        } catch {}
+      }
       // 혹시 첫 줄에 [1-3-4|김규리] / [1|김민준] / 1학년 3반 4번 김규리: / 1번 김민준: 같은 헤더가 섞여 있으면 제거
       s = s.replace(/^\*{0,2}\[\s*(?:\d+\s*학년\s*\d+\s*반\s*\d+\s*번?|\d+\s*[-/.·]\s*\d+\s*[-/.·]\s*\d+|\d+)\s*[|·\-:/\s]+\s*[가-힣]{2,5}\s*\]\*{0,2}\s*\n?/, '');
       s = s.replace(/^(?:#{1,4}\s*)?\*{0,2}(?:\d+\s*학년\s*\d+\s*반\s*\d+\s*번?|\d+\s*[-/.·]\s*\d+\s*[-/.·]\s*\d+|\d+\s*(?:번|[.)]))\s*[가-힣]{2,5}\*{0,2}\s*[:：\-]?\s*\n?/, '');
@@ -2494,204 +2480,209 @@
       return Array.from(dedup.values()).sort((a, b) => a.rowIdx - b.rowIdx);
     };
 
-    const refreshPromptStudioUi = () => {
-      const rows = getRows();
-      const isSingle = promptStudioMode === 'single';
-      document.querySelectorAll('#pmModeGroup .pm-seg-btn').forEach((b) => {
-        b.classList.toggle('active', b.dataset.pmode === promptStudioMode);
-      });
-      if ($('pmBatchOverwriteWrap')) {
-        $('pmBatchOverwriteWrap').style.visibility = isSingle ? 'hidden' : 'visible';
-      }
-      if (isSingle) {
-        const st = rows[selectedIdx];
-        $('pmScopeInfo').textContent = st
-          ? `대상: ${formatStudentLabel(st)} (1명)`
-          : '대상: 선택된 학생 없음';
-        $('pmResultInput').placeholder = 'ChatGPT · Claude · Gemini 등에서 생성된 문구를 여기에 붙여넣은 뒤 [✅ 본문에 적용]을 누르세요.';
-        $('btnApplyPromptResult').textContent = '✅ 현재 학생 본문에 적용';
-      } else {
-        const targets = getPromptBatchTargetIndices();
-        $('pmScopeInfo').textContent = checkedSet.size > 0
-          ? `대상: 체크된 ${targets.length}명 (일괄)`
-          : `대상: 전체 ${targets.length}명 (일괄)`;
-        $('pmResultInput').placeholder = '외부 AI가 생성한 전체 결과를 그대로 붙여넣으세요.';
-        $('btnApplyPromptResult').textContent = '✅ 매칭된 학생 일괄 적용';
-      }
+    // ==================== 우측 도킹 웹 AI 패널 (Gemini · ChatGPT · Claude 임베디드) ====================
+    let promptDock = null;
 
-      const promptText = buildExternalAiPrompt();
-      $('pmPromptOutput').value = promptText;
-      $('pmPromptMeta').textContent = `${promptText.length.toLocaleString('ko-KR')}자`;
-      updatePromptMatchPreview();
+    const getPromptScopeText = () => {
+      if (promptAuditTarget) return `점검 교정: [${promptAuditTarget.modeName}] ${formatStudentLabel(promptAuditTarget)}`;
+      if (promptStudioMode === 'single') {
+        const st = getRows()[selectedIdx];
+        return st ? `대상: ${formatStudentLabel(st)} (1명)` : '대상: 선택된 학생 없음';
+      }
+      const targets = getPromptBatchTargetIndices();
+      return checkedSet.size > 0 ? `대상: 체크된 ${targets.length}명 (일괄)` : `대상: 전체 ${targets.length}명 (일괄)`;
     };
 
-    const updatePromptMatchPreview = () => {
-      const badge = $('pmMatchPreview');
-      if (!badge) return;
-      const raw = ($('pmResultInput') ? $('pmResultInput').value : '').trim();
-      if (!raw) {
-        badge.className = 'pm-match-badge';
-        badge.textContent = '결과 대기 중';
-        return;
-      }
-      const maxB = getMaxBytes();
-      if (promptStudioMode === 'single') {
+    const getPromptResultInfo = (raw) => {
+      const maxB = getPromptTargetMaxBytes();
+      if (promptStudioMode === 'single' || promptAuditTarget) {
         const cleanTxt = cleanSingleAiResult(raw);
         const bytes = calcNeisBytes(cleanTxt);
         if (bytes > maxB) {
-          badge.className = 'pm-match-badge err';
-          badge.textContent = `${bytes.toLocaleString('ko-KR')} / ${maxB.toLocaleString('ko-KR')}B (+${bytes - maxB}B 초과)`;
-        } else {
-          badge.className = 'pm-match-badge ok';
-          badge.textContent = `적용 가능 · ${bytes.toLocaleString('ko-KR')} / ${maxB.toLocaleString('ko-KR')}B`;
+          return { level: 'err', text: `${bytes.toLocaleString('ko-KR')} / ${maxB.toLocaleString('ko-KR')}B (+${bytes - maxB}B 초과)` };
         }
-      } else {
-        const rows = getRows();
-        const matched = parseExternalAiBatchOutput(raw, rows);
-        const targetCnt = getPromptBatchTargetIndices().length;
-        if (matched.length === 0) {
-          badge.className = 'pm-match-badge warn';
-          badge.textContent = '매칭 0명 ([번호|성명] 형식 확인)';
-        } else {
-          const overCnt = matched.filter((m) => calcNeisBytes(m.text) > maxB).length;
-          badge.className = overCnt > 0 ? 'pm-match-badge warn' : 'pm-match-badge ok';
-          badge.textContent = overCnt > 0
-            ? `${matched.length}/${targetCnt}명 매칭 (바이트 초과 ${overCnt}명)`
-            : `✅ ${matched.length}/${targetCnt}명 자동 매칭됨`;
-        }
+        return { level: 'ok', text: `적용 가능 · ${bytes.toLocaleString('ko-KR')} / ${maxB.toLocaleString('ko-KR')}B` };
       }
+      const matched = parseExternalAiBatchOutput(raw, getRows());
+      const targetCnt = getPromptBatchTargetIndices().length;
+      if (matched.length === 0) {
+        return { level: 'warn', text: '매칭 0명 ([학년-반-번호|성명] 또는 [번호|성명] 확인)' };
+      }
+      const overCnt = matched.filter((m) => calcNeisBytes(m.text) > maxB).length;
+      return overCnt > 0
+        ? { level: 'warn', text: `${matched.length}/${targetCnt}명 매칭 (바이트 초과 ${overCnt}명)` }
+        : { level: 'ok', text: `✅ ${matched.length}/${targetCnt}명 자동 매칭됨` };
     };
 
-    const openPromptStudio = (mode = 'single') => {
-      const rows = getRows();
-      if (rows.length === 0) {
-        showToast('먼저 [📥 나이스 명렬] 또는 [📋 엑셀 복붙]으로 학생을 추가해 주세요.', 'warn');
-        return;
-      }
-      promptStudioMode = mode === 'batch' ? 'batch' : 'single';
-      $('pmResultInput').value = '';
-      $('promptStudioModal').classList.remove('hidden');
-      refreshPromptStudioUi();
-    };
-
-    $('btnPromptOne').addEventListener('click', () => openPromptStudio('single'));
-    $('btnPromptBatch').addEventListener('click', () => openPromptStudio('batch'));
-
-    document.querySelectorAll('#pmModeGroup .pm-seg-btn').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        promptStudioMode = btn.dataset.pmode === 'batch' ? 'batch' : 'single';
-        refreshPromptStudioUi();
-      });
-    });
-    if ($('pmIncludeExisting')) {
-      $('pmIncludeExisting').addEventListener('change', refreshPromptStudioUi);
-    }
-    if ($('pmCustomInstruction')) {
-      $('pmCustomInstruction').addEventListener('input', refreshPromptStudioUi);
-    }
-    if ($('pmResultInput')) {
-      $('pmResultInput').addEventListener('input', updatePromptMatchPreview);
-    }
-
-    $('btnCopyExternalPrompt').addEventListener('click', async () => {
-      const text = $('pmPromptOutput').value;
-      if (!text) return;
-      await api.copyText(text);
-      showToast(
-        promptStudioMode === 'single'
-          ? '개인용 고수준 AI 프롬프트를 클립보드에 복사했습니다! ChatGPT·Claude·Gemini에 바로 붙여넣으세요.'
-          : '일괄 고수준 AI 프롬프트를 클립보드에 복사했습니다! 생성 결과를 오른쪽 칸에 붙여넣으면 자동 매칭됩니다.',
-        'success',
-      );
-    });
-
-    $('btnPasteFromClipboard').addEventListener('click', async () => {
-      let clip = '';
-      try {
-        const res = await api.readClipboard();
-        if (res && res.ok) clip = res.text || '';
-      } catch {}
-      if (!clip && navigator.clipboard && navigator.clipboard.readText) {
-        try { clip = await navigator.clipboard.readText(); } catch {}
-      }
-      if (!clip.trim()) {
-        showToast('클립보드에 붙여넣을 텍스트가 없습니다.', 'warn');
-        return;
-      }
-      $('pmResultInput').value = clip;
-      updatePromptMatchPreview();
-      showToast('클립보드 내용을 붙여넣었습니다! 확인 후 [✅ 본문에 적용]을 눌러 주세요.', 'info');
-    });
-
-    $('btnApplyPromptResult').addEventListener('click', () => {
-      const raw = ($('pmResultInput').value || '').trim();
-      if (!raw) {
-        showToast('외부 AI에서 생성된 문구를 먼저 오른쪽 칸에 붙여넣어 주세요.', 'warn');
-        return;
+    const applyPromptResult = (raw) => {
+      if (promptAuditTarget) {
+        const arr = (persisted.datasets && persisted.datasets[promptAuditTarget.modeId]) || [];
+        const st = arr[promptAuditTarget.rowIdx];
+        const cleanTxt = cleanSingleAiResult(raw);
+        if (!st || !cleanTxt) {
+          showToast('적용할 교정 문구가 비어 있습니다.', 'warn');
+          return false;
+        }
+        st.text = cleanTxt;
+        $('adEditText').value = cleanTxt;
+        scheduleSave(promptAuditTarget.modeId);
+        runFullAudit({ preserveKey: true }).catch(() => {});
+        showToast(`'${st.name || '학생'}' 본문에 외부 AI 교정 결과를 적용했습니다!`, 'success');
+        return true;
       }
       const rows = getRows();
       if (promptStudioMode === 'single') {
         const st = rows[selectedIdx];
-        if (!st) return;
+        if (!st) return false;
         const cleanTxt = cleanSingleAiResult(raw);
         if (!cleanTxt) {
           showToast('적용할 문구가 비어 있습니다.', 'warn');
-          return;
+          return false;
         }
         st.text = cleanTxt;
         scheduleSave();
         renderRosterTable();
         renderDetailPanel();
-        $('promptStudioModal').classList.add('hidden');
         showToast(`'${st.name || '학생'}' 본문에 외부 AI 생성 문구를 적용했습니다!`, 'success');
-      } else {
-        const matched = parseExternalAiBatchOutput(raw, rows);
-        if (matched.length === 0) {
-          showToast('매칭된 학생이 없습니다. [번호|성명] 또는 "1번 홍길동:" 형식인지 확인해 주세요.', 'warn');
+        return true;
+      }
+      const matched = parseExternalAiBatchOutput(raw, rows);
+      if (matched.length === 0) {
+        showToast('매칭된 학생이 없습니다. [학년-반-번호|성명] 또는 [번호|성명] 형식인지 확인해 주세요.', 'warn');
+        return false;
+      }
+      let applied = 0;
+      let skipped = 0;
+      matched.forEach((m) => {
+        const st = rows[m.rowIdx];
+        if (!st) return;
+        if (pmState.onlyEmpty && (st.text || '').trim()) {
+          skipped++;
           return;
         }
-        const onlyEmpty = Boolean($('pmOnlyEmpty') && $('pmOnlyEmpty').checked);
-        let applied = 0;
-        let skipped = 0;
-        matched.forEach((m) => {
-          const st = rows[m.rowIdx];
-          if (!st) return;
-          if (onlyEmpty && (st.text || '').trim()) {
-            skipped++;
+        st.text = m.text;
+        applied++;
+      });
+      scheduleSave();
+      renderRosterTable();
+      renderDetailPanel();
+      showToast(
+        skipped > 0
+          ? `${applied}명 일괄 적용 완료! (기존 본문 보호 ${skipped}명 건너뜀)`
+          : `✅ ${applied}명의 학생 본문에 외부 AI 생성 문구를 일괄 적용했습니다!`,
+        'success',
+      );
+      return true;
+    };
+
+    const renderPromptControls = (container, refreshDock) => {
+      const draw = () => {
+        const isAudit = Boolean(promptAuditTarget);
+        const modeBtns = [['single', '👤 개인'], ['batch', '👥 일괄']].map(([id, label]) => (
+          `<button type="button" data-pmode="${id}" class="${(isAudit ? 'single' : promptStudioMode) === id ? 'active' : ''}"${isAudit && id === 'batch' ? ' disabled' : ''}>${label}</button>`
+        )).join('');
+        const taskBtns = [['generate', '✨ 새로 작성'], ['trim', '✂ 바이트 축약'], ['polish', '🛡 금지어 순화'], ['proofread', '🔍 정밀 교정']].map(([id, label]) => (
+          `<button type="button" data-ptask="${id}" class="${promptStudioTask === id ? 'active' : ''}">${label}</button>`
+        )).join('');
+        container.innerHTML = `
+          <div class="gai-ctrl-row">
+            <div class="gai-seg" id="gaiSegMode">${modeBtns}</div>
+            <div class="gai-seg" id="gaiSegTask">${taskBtns}</div>
+          </div>
+          <div class="gai-ctrl-row">
+            <span class="gai-pill" id="gaiScopePill">${escHtml(getPromptScopeText())}</span>
+            <label><input type="checkbox" id="gaiChkExisting"${pmState.includeExisting ? ' checked' : ''} /> 기존 본문 참고</label>
+            <label id="gaiChkOnlyEmptyWrap" style="${promptStudioMode === 'batch' && !isAudit ? '' : 'display:none;'}"><input type="checkbox" id="gaiChkOnlyEmpty"${pmState.onlyEmpty ? ' checked' : ''} /> 빈 칸인 학생만 채우기</label>
+          </div>`;
+        container.querySelectorAll('[data-pmode]').forEach((b) => b.addEventListener('click', () => {
+          if (promptAuditTarget) return;
+          promptStudioMode = b.dataset.pmode === 'batch' ? 'batch' : 'single';
+          draw();
+          refreshDock();
+        }));
+        container.querySelectorAll('[data-ptask]').forEach((b) => b.addEventListener('click', () => {
+          promptStudioTask = b.dataset.ptask || 'generate';
+          if (promptStudioTask !== 'generate') pmState.includeExisting = true;
+          draw();
+          refreshDock();
+        }));
+        container.querySelector('#gaiChkExisting').addEventListener('change', (ev) => {
+          pmState.includeExisting = ev.target.checked;
+          refreshDock();
+        });
+        container.querySelector('#gaiChkOnlyEmpty').addEventListener('change', (ev) => {
+          pmState.onlyEmpty = ev.target.checked;
+        });
+      };
+      draw();
+      return draw;
+    };
+
+    const openPromptStudio = (mode = 'single', task = 'generate', { auditItem = null } = {}) => {
+      promptAuditTarget = auditItem || null;
+      if (!promptAuditTarget) {
+        const rows = getRows();
+        if (rows.length === 0) {
+          showToast('먼저 [📥 나이스 명렬] 또는 [📋 엑셀 복붙]으로 학생을 추가해 주세요.', 'warn');
+          return;
+        }
+        if ((task === 'trim' || task === 'polish' || task === 'proofread') && mode === 'single') {
+          const st = rows[selectedIdx];
+          if (!st || !(st.text || '').trim()) {
+            showToast('다듬을 나이스 입력 본문이 비어 있습니다.', 'warn');
             return;
           }
-          st.text = m.text;
-          applied++;
-        });
-        scheduleSave();
-        renderRosterTable();
-        renderDetailPanel();
-        $('promptStudioModal').classList.add('hidden');
-        showToast(
-          skipped > 0
-            ? `${applied}명 일괄 적용 완료! (기존 본문 보호 ${skipped}명 건너뜀)`
-            : `✅ ${applied}명의 학생 본문에 외부 AI 생성 문구를 일괄 적용했습니다!`,
-          'success',
-        );
+        }
       }
+      if (!window.GyomuExternalAi) {
+        showToast('외부 AI 패널을 불러오지 못했습니다.', 'warn');
+        return;
+      }
+      promptStudioMode = promptAuditTarget ? 'single' : (mode === 'batch' ? 'batch' : 'single');
+      promptStudioTask = task || 'generate';
+      pmState.includeExisting = promptStudioTask !== 'generate';
+      pmState.onlyEmpty = false;
+
+      let redrawControls = () => {};
+      promptDock = window.GyomuExternalAi.openDock({
+        title: '외부 AI 프롬프트 스튜디오 — 나이스 생기부',
+        api,
+        showToast,
+        instructionPlaceholder: '예: 탐구 과정의 구체적 변화와 협업 역량을 강조하고, 진로 연계성이 드러나게 작성해 주세요.',
+        applyLabel: '✅ 본문에 적용',
+        promptBuilder: (instr) => buildExternalAiPrompt(instr),
+        onResultChange: getPromptResultInfo,
+        onApply: applyPromptResult,
+        onRefreshClick: () => redrawControls(),
+        renderControls: (container, { refresh }) => {
+          redrawControls = renderPromptControls(container, refresh);
+        },
+      });
+    };
+
+    $('btnPromptBatch').addEventListener('click', () => openPromptStudio('batch', 'generate'));
+    if ($('btnOpenPromptRail')) {
+      $('btnOpenPromptRail').addEventListener('click', () => {
+        if (activeMode === 'audit') {
+          const item = getSelectedAuditItem();
+          if (item && item.text && item.text.trim()) {
+            openPromptStudio('single', 'proofread', { auditItem: item });
+          } else {
+            showToast('교정할 학생 항목을 먼저 선택해 주세요.', 'warn');
+          }
+        } else {
+          const rows = getRows();
+          openPromptStudio(rows.length > 1 ? 'batch' : 'single', 'generate');
+        }
+      });
+    }
+
+    $('btnAiTrimOne').addEventListener('click', () => {
+      openPromptStudio('single', 'trim');
     });
 
-    $('btnAiTrimOne').addEventListener('click', async () => {
-      const btn = $('btnAiTrimOne');
-      btn.disabled = true;
-      try {
-        const ok = await runAiForStudent(selectedIdx, 'trim');
-        if (ok) showToast('허용 바이트 이내로 자연스럽게 축약했습니다!', 'success');
-      } finally { btn.disabled = false; }
-    });
-
-    $('btnAiPolishOne').addEventListener('click', async () => {
-      const btn = $('btnAiPolishOne');
-      btn.disabled = true;
-      try {
-        const ok = await runAiForStudent(selectedIdx, 'polish');
-        if (ok) showToast('기재금지어 순화 및 명사형 종결 교정을 완료했습니다!', 'success');
-      } finally { btn.disabled = false; }
+    $('btnAiPolishOne').addEventListener('click', () => {
+      openPromptStudio('single', 'polish');
     });
 
     $('btnCopyOneText').addEventListener('click', async () => {
@@ -2701,30 +2692,32 @@
       showToast(`'${st.name || '학생'}' 본문을 클립보드에 복사했습니다!`, 'success');
     });
 
-    // 전체/선택 학생 일괄 AI 생성
-    $('btnBatchAiGen').addEventListener('click', async () => {
+    // 전체/선택 학생 키워드 기반 오프라인 일괄 초안 생성
+    $('btnBatchAiGen').addEventListener('click', () => {
       const rows = getRows();
       const indices = checkedSet.size > 0
         ? Array.from(checkedSet)
         : rows.map((_, i) => i).filter((i) => (rows[i].keywords || '').trim() && !(rows[i].text || '').trim());
 
       if (indices.length === 0) {
-        showToast('키워드가 입력된 미작성 학생이 없거나, 생성할 학생을 체크해 주세요.', 'warn');
+        showToast('키워드가 입력된 미작성 학생이 없습니다. 고품질 AI 작성은 [✨ AI 프롬프트]를 이용해 주세요!', 'warn');
         return;
       }
 
-      aiBatchCancelled = false;
-      $('btnStopNeisBatch').classList.remove('hidden');
       let done = 0;
       for (const idx of indices) {
-        if (aiBatchCancelled) break;
-        setProgress(true, `✨ '${rows[idx].name || `${idx + 1}번`}' 문구 생성 중 (${done + 1}/${indices.length})`, (done / indices.length) * 100);
-        await runAiForStudent(idx, 'generate');
-        done++;
+        const draft = buildOfflineDraft(rows[idx]);
+        if (draft) {
+          rows[idx].text = draft;
+          done++;
+        }
       }
-      setProgress(false);
-      $('btnStopNeisBatch').classList.add('hidden');
-      showToast(aiBatchCancelled ? `생성을 중지했습니다 (${done}명 완료)` : `${done}명의 문구 생성을 완료했습니다!`, 'success');
+      if (done > 0) {
+        scheduleSave();
+        renderRosterTable();
+        renderDetailPanel();
+        showToast(`⚡ ${done}명의 오프라인 초안을 생성했습니다! (더 자연스러운 문장은 [✨ AI 프롬프트] 이용)`, 'success');
+      }
     });
 
     // 전체 기재요령·교차·오타 점검 → 생기부 점검기 탭으로 즉시 이동
@@ -2874,54 +2867,13 @@
       }
     });
 
-    $('btnAdAiProofread').addEventListener('click', async () => {
+    $('btnAdAiProofread').addEventListener('click', () => {
       const item = getSelectedAuditItem();
       if (!item || !item.text.trim()) {
         showToast('교정할 학생 본문이 비어 있습니다.', 'warn');
         return;
       }
-      if (!hasAiKey()) {
-        showToast('좌측 하단 [✨ AI]에서 Gemini · Groq · OpenRouter · DeepSeek API 키를 연결하면 AI 정밀 오타·문맥 교정을 쓸 수 있습니다.', 'warn');
-        return;
-      }
-      const btn = $('btnAdAiProofread');
-      btn.disabled = true;
-      btn.textContent = '✨ AI 정밀 교정 중…';
-      try {
-        const arr = (persisted.datasets && persisted.datasets[item.modeId]) || [];
-        const st = arr[item.rowIdx];
-        if (!st) return;
-        const issueHint = (item.issues || []).map((x) => `${x.category}(${x.match || ''})`).join(', ');
-        const res = await api.generateAi({
-          action: 'proofread',
-          mode: item.modeId,
-          subArea: persisted.creativeSubArea || 'auto',
-          subject: persisted.subjectName || '',
-          maxBytes: item.maxBytes,
-          student: st,
-          extraInstruction: issueHint,
-        });
-        if (res && res.ok && res.text) {
-          st.text = res.text;
-          $('adEditText').value = res.text;
-          scheduleSave(item.modeId);
-          await runFullAudit({ preserveKey: true });
-          const findings = Array.isArray(res.findings) ? res.findings : [];
-          const fBox = $('adAiFindings');
-          if (findings.length > 0) {
-            fBox.innerHTML = `<strong>✨ AI(${escHtml(res.model || 'Gemini')}) 정밀 교정 내역</strong><ul>${findings.map((f) => `<li>${escHtml(f)}</li>`).join('')}</ul>`;
-            fBox.classList.remove('hidden');
-          } else {
-            fBox.classList.add('hidden');
-          }
-          showToast(`AI(${res.model}) 정밀 오타·문맥 교정을 적용했습니다!`, 'success');
-        } else {
-          showToast((res && res.error) || 'AI 정밀 교정에 실패했습니다.', 'warn');
-        }
-      } finally {
-        btn.disabled = false;
-        btn.textContent = '✨ AI 정밀 교정';
-      }
+      openPromptStudio('single', 'proofread', { auditItem: item });
     });
 
     $('btnAdJumpToMode').addEventListener('click', () => {
@@ -3027,20 +2979,6 @@
     document.querySelectorAll('[data-close]').forEach((b) => {
       b.addEventListener('click', () => $(b.dataset.close).classList.add('hidden'));
     });
-
-    // 멀티 AI 설정 모달 (Gemini · Groq · OpenRouter · DeepSeek · OpenAI · 모든 메이커 자동 공유)
-    if (window.GyomuAiUi) {
-      window.GyomuAiUi.bindModal({
-        api,
-        getPersisted: () => persisted,
-        setPersisted: (nextState) => { persisted = nextState; },
-        onSaved: () => { renderRail(); },
-        showToast,
-        modalId: 'aiModal',
-        openButtonIds: ['btnOpenAiSettings'],
-        studioLabel: '나이스자동입력기',
-      });
-    }
   }
 
   async function init() {

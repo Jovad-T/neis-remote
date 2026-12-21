@@ -165,6 +165,7 @@ const DEFAULT_CONFIG = {
   alwaysOnTop: true,
   startMode: 'expanded', // 'expanded' | 'mini'
   minimizeToTray: true,
+  autoLaunchAtLogin: false,
   keepAlive: {
     enabled: true,
     thresholdMinutes: 15, // 남은 시간이 15분 이하일 때 연장

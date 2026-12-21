@@ -35,10 +35,9 @@
           <small>보관함</small>
           <em class="rail-badge" id="savedCountBadge">0</em>
         </button>
-        <button class="rail-util-btn" id="btnOpenAiSettings" title="Gemini AI 연결 설정 (선택)">
+        <button class="rail-util-btn" id="btnOpenAiSettings" title="외부 웹 AI(Gemini·ChatGPT·Claude) 프롬프트 스튜디오 열기">
           <span>✨</span>
-          <small>AI</small>
-          <i class="rail-dot" id="aiStatusDot"></i>
+          <small>AI프롬</small>
         </button>
       </div>
     </aside>
@@ -93,8 +92,8 @@
       <div class="drawer-body hidden" id="panelChat">
         <div class="chat-stage">
           <div class="chat-api-banner" id="chatApiBanner">
-            <span id="chatApiBannerText">⚡ 기본 빠른 수정은 키 없이 바로 동작 · 자유 대화 AI 수정은 Gemini API 키 연결</span>
-            <button type="button" class="ghost-mini" id="btnChatOpenAi">🔑 API 키 연결</button>
+            <span id="chatApiBannerText">⚡ 기본 빠른 수정은 바로 반영 · 고품질 작성/수정은 외부 웹 AI(Gemini·ChatGPT·Claude) 프롬프트 사용</span>
+            <button type="button" class="ghost-mini" id="btnChatOpenAi">✨ AI 프롬프트</button>
           </div>
           <div class="dm-chat-log" id="chatLog">
             <div class="dm-bubble bot">
@@ -252,43 +251,7 @@
     </div>
   </div>
 
-  <!-- 모달 4: AI(Gemini API) 설정 -->
-  <div class="dm-modal-backdrop hidden" id="aiModal">
-    <div class="dm-modal">
-      <div class="dm-modal-head">
-        <h3>✨ AI 공문 도우미 설정 (선택 사항)</h3>
-        <button class="dm-modal-close" data-close="aiModal">✕</button>
-      </div>
-      <div class="dm-modal-body">
-        <p class="dm-help-box">
-          <strong>API 키 없이도</strong> 오프라인 서식 자동 변환(<code>1. 가. 1)</code>), 규정 정돈, 대화 빠른 수정, 지출품의 계산, DOCX 저장이 모두 동작합니다.<br />
-          무료 <strong>Gemini API 키</strong>를 연결하면 자유로운 메모·대화 요청을 AI가 자연스럽게 다듬어 드립니다.
-        </p>
-        <label class="dm-field">
-          <span>Gemini API Key</span>
-          <div style="display:flex;gap:6px;">
-            <input type="password" id="aiApiKeyInput" class="dm-input" placeholder="AIza..." autocomplete="off" style="flex:1;" />
-            <button type="button" class="dm-btn dm-btn-outline" id="btnFetchModels" style="white-space:nowrap;">🔄 최신 모델 조회</button>
-          </div>
-        </label>
-        <label class="dm-field">
-          <span>사용 모델 <small id="aiModelStatus" style="font-weight:600;color:#0f766e;"></small></span>
-          <select id="aiModelSelect" class="dm-input">
-            <option value="auto">✨ 자동 최신 모델 (항상 최신 Gemini 자동 선택 · 권장)</option>
-            <option value="gemini-2.5-flash">gemini-2.5-flash</option>
-            <option value="gemini-2.5-pro">gemini-2.5-pro</option>
-            <option value="gemini-2.0-flash">gemini-2.0-flash</option>
-          </select>
-        </label>
-      </div>
-      <div class="dm-modal-foot">
-        <button class="dm-btn dm-btn-outline" data-close="aiModal">닫기</button>
-        <button class="dm-btn dm-btn-primary" id="btnSaveAiSettings">설정 저장</button>
-      </div>
-    </div>
-  </div>
-
-  <script src="./ai-settings-shared.js"></script>
+  <script src="./external-ai-shared.js"></script>
   <script src="./doc-maker.js"></script>
 </body>
 </html>
