@@ -1631,7 +1631,20 @@ async function navigateToMenuInView(
   const args = { menuId: (menuId || '').trim(), keywords: kwList };
 
   const afterMatch = (res, extra = {}) => {
-    if (autoClickSearch) setTimeout(() => clickSearchButtonInView(getWc()), 1600);
+    if (autoClickSearch) {
+      // 메뉴 진입 후 실제 화면과 [조회] 버튼이 렌더링될 때까지 폴링 후 네이티브 클릭
+      (async () => {
+        await sleep(750);
+        for (let attempt = 0; attempt < 12; attempt++) {
+          if (isCancelled()) return;
+          const wcNow = getWc();
+          if (!wcNow || wcNow.isDestroyed()) return;
+          const ok = await clickSearchButtonInView(wcNow);
+          if (ok) return;
+          await sleep(380);
+        }
+      })().catch(() => {});
+    }
     return { ...res, status: 'clicked', ...extra };
   };
 
@@ -1679,26 +1692,73 @@ async function navigateToMenuInView(
 }
 
 async function clickSearchButtonInView(webContents) {
+  if (!webContents || webContents.isDestroyed()) return false;
   const frames = getFramesSafely(webContents);
   const script = `(() => {
-    const btns = document.querySelectorAll('button, input[type="button"], a[role="button"], .cl-button');
-    for (let i = 0; i < Math.min(btns.length, 200); i++) {
+    const isVisibleEl = (el) => {
+      if (!el || !el.getBoundingClientRect) return false;
+      if (el.disabled || el.getAttribute('aria-disabled') === 'true') return false;
+      if (el.classList && el.classList.contains('cl-disabled')) return false;
+      const r = el.getBoundingClientRect();
+      if (r.width < 22 || r.height < 16) return false;
+      if (r.bottom <= 0 || r.right <= 0 || r.top > window.innerHeight || r.left > window.innerWidth) return false;
+      const st = window.getComputedStyle(el);
+      if (st.display === 'none' || st.visibility === 'hidden' || st.opacity === '0' || st.pointerEvents === 'none') return false;
+      return true;
+    };
+    const toViewport = (el) => {
+      const r = el.getBoundingClientRect();
+      let vx = r.left + r.width / 2;
+      let vy = r.top + r.height / 2;
+      let win = window;
+      try {
+        while (win && win !== win.top && win.frameElement) {
+          const fr = win.frameElement.getBoundingClientRect();
+          vx += fr.left;
+          vy += fr.top;
+          win = win.parent;
+        }
+      } catch {}
+      return { vx, vy, top: r.top, left: r.left };
+    };
+
+    const btns = document.querySelectorAll('button, input[type="button"], a[role="button"], [role="button"], .cl-button');
+    let best = null;
+    for (let i = 0; i < Math.min(btns.length, 300); i++) {
       const el = btns[i];
       const txt = String(el.value || el.textContent || '').replace(/\\s+/g, '');
       if (txt !== '조회') continue;
+      if (!isVisibleEl(el)) continue;
       const r = el.getBoundingClientRect();
-      if (r.width === 0 || r.height === 0) continue;
-      const st = window.getComputedStyle(el);
-      if (st.display === 'none' || st.visibility === 'hidden') continue;
-      el.click();
-      return true;
+      const cx = r.left + r.width / 2;
+      const cy = r.top + r.height / 2;
+      // 다른 비활성 MDI 탭 뒤에 가려진 [조회] 버튼 제외
+      const topEl = document.elementFromPoint(cx, cy);
+      if (topEl && topEl !== el && !el.contains(topEl) && !topEl.contains(el)) continue;
+      const pt = toViewport(el);
+      // 검색 바 영역(상단~중단, 우측 정렬)의 메인 조회 버튼 우선 선택
+      const score = (pt.top < 460 ? 500 : 100) + Math.min(400, pt.left / 4);
+      if (!best || score > best.score) {
+        best = { el, pt, score };
+      }
     }
-    return false;
+    if (!best) return { found: false };
+    return { found: true, vx: best.pt.vx, vy: best.pt.vy };
   })();`;
 
   for (const frame of frames) {
-    const clicked = await execInFrameWithTimeout(frame, script, 800);
-    if (clicked) return true;
+    const hit = await execInFrameWithTimeout(frame, script, 900);
+    if (hit && hit.found && typeof hit.vx === 'number' && typeof hit.vy === 'number') {
+      const trusted = await sendTrustedClick(webContents, hit.vx, hit.vy);
+      if (trusted) return true;
+      // 네이티브 클릭 폴백
+      await execInFrameWithTimeout(frame, `(() => {
+        const el = document.elementFromPoint(${Math.round(hit.vx)}, ${Math.round(hit.vy)});
+        if (el) { el.click(); return true; }
+        return false;
+      })()`, 500);
+      return true;
+    }
   }
   return false;
 }

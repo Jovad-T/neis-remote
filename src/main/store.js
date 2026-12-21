@@ -75,12 +75,14 @@ function migrateConfig(saved) {
           || (fromVersion < 16 && V16_NEIS_REFRESH_IDS.has(b.id))
           || (fromVersion < 18 && (b.id === 'btn-neis-attendance' || b.id === 'btn-neis-attendance-subject'));
         const refreshLabel = fromVersion < 11 && b.id === 'btn-neis-attendance' && b.label === '출결';
+        const refreshAutoSearch = fromVersion < 19 && b.id === 'btn-neis-attendance';
         return {
           ...def,
           label: refreshLabel ? def.label : (b.label || def.label),
           enabled: b.enabled !== false,
           menuId: b.menuId || def.menuId || '',
           menuPath: (!refreshPath && Array.isArray(b.menuPath) && b.menuPath.length > 0) ? b.menuPath : (def.menuPath || []),
+          autoClickSearch: refreshAutoSearch ? Boolean(def.autoClickSearch) : (b.autoClickSearch !== undefined ? Boolean(b.autoClickSearch) : Boolean(def.autoClickSearch)),
           groupId: b.groupId || def.groupId,
         };
       });

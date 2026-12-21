@@ -100,7 +100,7 @@ const DEFAULT_BUTTONS = [
   // ==================== 그룹 1: 나이스 바로가기 (9개) ====================
   neisBtn('btn-neis-attendance', '출결(담임)', '#9bb8ff',
     ['출결관리', '학급별출결관리', '일일출결관리', '학생출결관리', '출결'],
-    { menuPath: ['학급담임', '출결관리', '출결관리'] }),
+    { menuPath: ['학급담임', '출결관리', '출결관리'], autoClickSearch: true }),
   neisBtn('btn-neis-attendance-subject', '출결(교과)', '#9bb8ff',
     ['과목별출결관리', '교과별출결관리'],
     { menuPath: ['교과담임', '출결관리', '과목별출결관리'] }),
@@ -156,7 +156,7 @@ const DEFAULT_BUTTONS = [
 ];
 
 const DEFAULT_CONFIG = {
-  version: 18,
+  version: 19,
   officeCode: '', // 아직 미선택 시 온보딩 카드 안내
   useEvpn: false,
   theme: 'cartoon', // 'cartoon' | 'modern' | 'dark' | 'slim'
