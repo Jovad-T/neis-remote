@@ -3,6 +3,9 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('neisAutoApi', {
   getInitData: () => ipcRenderer.invoke('neisAuto:init'),
   saveState: (patch) => ipcRenderer.invoke('neisAuto:save', patch),
+  getSessionStatus: () => ipcRenderer.invoke('neisAuto:getSessionStatus'),
+  openPortalLogin: () => ipcRenderer.invoke('neisAuto:openPortalLogin'),
+  extendSessionNow: () => ipcRenderer.invoke('neisAuto:extendSessionNow'),
   importFile: () => ipcRenderer.invoke('neisAuto:importFile'),
   exportCsv: (payload) => ipcRenderer.invoke('neisAuto:exportCsv', payload),
   copyText: (text) => ipcRenderer.invoke('neisAuto:copyText', text),

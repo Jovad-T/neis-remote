@@ -141,6 +141,7 @@ const keepAliveStatus = {
   extendCount: 0,
   lastFallbackAt: Date.now(),
   lastAutoExtendAttemptAt: 0,
+  last2faExtendAttemptAt: 0,
 };
 
 const updateInfo = {
@@ -708,6 +709,7 @@ function wireTabEvents(tabObj) {
           contextIsolation: true,
           nodeIntegration: false,
           sandbox: true,
+          backgroundThrottling: false,
         },
       },
       createWindow: (options) => adoptPopupIntoTab(options, popupUrl),
@@ -733,6 +735,7 @@ function adoptPopupIntoTab(options, popupUrl) {
   const view = new WebContentsView(viewOptions);
 
   const wc = view.webContents;
+  try { wc.setBackgroundThrottling(false); } catch {}
   wc.setUserAgent(getCleanChromeUserAgent());
 
   const detected = classifyServiceByUrlOrTitle(popupUrl, '');
@@ -797,10 +800,12 @@ function createOrFocusTab({ id, key, title, url, isService = false }) {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      backgroundThrottling: false,
     },
   });
 
   const wc = view.webContents;
+  try { wc.setBackgroundThrottling(false); } catch {}
   wc.setUserAgent(getCleanChromeUserAgent());
 
   const tabObj = {
@@ -1008,11 +1013,14 @@ async function runKeepAliveAcrossServices(manualTrigger = false, { readOnlySync 
   try {
     const fallbackMs = Math.max(5, Number(cfg.keepAlive.fallbackIntervalMinutes) || 20) * 60 * 1000;
     const now = Date.now();
-    // 자동 연장은 최소 60초 쿨다운을 두어 1초마다 반복 클릭/알림되는 현상을 원천 차단
+    // 일반 로그인과 2차인증 쿨다운을 분리해 한쪽 연장이 다른 쪽 연장을 지연시키지 않도록 처리
     const allowAutoExtend = !readOnlySync && (manualTrigger || (now - (keepAliveStatus.lastAutoExtendAttemptAt || 0) >= 60 * 1000));
+    const allow2faExtend = !readOnlySync && (manualTrigger || (now - (keepAliveStatus.last2faExtendAttemptAt || 0) >= 60 * 1000));
+    const allowDialogConfirm = !readOnlySync;
     const forceFallback = !readOnlySync && (manualTrigger || (now - (keepAliveStatus.lastFallbackAt || now) >= fallbackMs));
 
     let anyExtended = false;
+    let anyExtended2fa = false;
     let displayRemaining = null;
     let displayPriority = -1;
     let displaySecondAuth = null;
@@ -1028,6 +1036,8 @@ async function runKeepAliveAcrossServices(manualTrigger = false, { readOnlySync 
           autoConfirmDialog: cfg.keepAlive.autoConfirmDialog,
           forceFallback,
           allowExtend: allowAutoExtend,
+          allow2faExtend,
+          allowDialogConfirm,
           manualTrigger,
         });
         if (res.sawTimer) sawAnyTimer = true;
@@ -1040,6 +1050,7 @@ async function runKeepAliveAcrossServices(manualTrigger = false, { readOnlySync 
         if (res.secondAuthSeconds !== null && (displaySecondAuth === null || res.secondAuthSeconds < displaySecondAuth)) {
           displaySecondAuth = res.secondAuthSeconds;
         }
+        if (res.extended2fa) anyExtended2fa = true;
         if (res.extended) {
           anyExtended = true;
           reason = `[${tab.title}] ${res.reason}`;
@@ -1056,9 +1067,14 @@ async function runKeepAliveAcrossServices(manualTrigger = false, { readOnlySync 
     if (forceFallback) {
       keepAliveStatus.lastFallbackAt = now;
     }
+    if (anyExtended2fa) {
+      keepAliveStatus.last2faExtendAttemptAt = now;
+    }
     if (anyExtended) {
       keepAliveStatus.lastExtendedAt = now;
-      keepAliveStatus.lastAutoExtendAttemptAt = now;
+      if (!anyExtended2fa || reason.includes('로그인') || reason.includes('주기적')) {
+        keepAliveStatus.lastAutoExtendAttemptAt = now;
+      }
       keepAliveStatus.lastReason = reason;
       keepAliveStatus.extendCount += 1;
       sendToast(`자동 연장 완료: ${reason}`, 'success');
@@ -3003,6 +3019,65 @@ function registerIpcHandlers() {
     }
   });
 
+  ipcMain.handle('neisAuto:getSessionStatus', async () => {
+    const cfg = store.getAll();
+    const portalTab = findTabByService('portal');
+    const neisTab = findTabByService('neis');
+    let neisReady = false;
+    let portalReady = false;
+    if (neisTab && !neisTab.view.webContents.isDestroyed()) {
+      try {
+        const ui = await isServiceUiReady(neisTab.view.webContents, 'neis');
+        neisReady = Boolean(ui && ui.ready);
+      } catch {
+        neisReady = !neisTab.isLoading;
+      }
+    }
+    if (portalTab && !portalTab.view.webContents.isDestroyed()) {
+      try {
+        const ui = await isServiceUiReady(portalTab.view.webContents, 'portal');
+        portalReady = Boolean(ui && ui.ready);
+      } catch {
+        portalReady = !portalTab.isLoading;
+      }
+    }
+    return {
+      ok: true,
+      hasOffice: Boolean(cfg.officeCode),
+      portalOpen: Boolean(portalTab),
+      portalReady,
+      neisOpen: Boolean(neisTab),
+      neisReady,
+      keepAliveEnabled: Boolean(cfg.keepAlive && cfg.keepAlive.enabled),
+      remainingSeconds: keepAliveStatus.remainingSeconds,
+      secondAuthSeconds: keepAliveStatus.secondAuthSeconds,
+      extendCount: keepAliveStatus.extendCount || 0,
+    };
+  });
+
+  ipcMain.handle('neisAuto:openPortalLogin', () => {
+    const cfg = store.getAll();
+    if (!cfg.officeCode) {
+      setPowerBarState(true);
+      sendToast('먼저 상단에서 소속 교육청을 선택한 뒤 업무포털 로그인을 진행해 주세요.', 'warn');
+      return { ok: false, error: '소속 교육청을 먼저 선택해 주세요.' };
+    }
+    const url = getServiceUrl('portal');
+    createOrFocusTab({ id: 'portal', key: 'portal', title: '업무포털', url, isService: true });
+    sendToast('🔑 업무포털 로그인 화면을 열었습니다. 로그인 완료 후 [나이스자동입력기] 탭으로 돌아와 주세요.', 'info');
+    return { ok: true };
+  });
+
+  ipcMain.handle('neisAuto:extendSessionNow', async () => {
+    await runKeepAliveAcrossServices(true);
+    return {
+      ok: true,
+      remainingSeconds: keepAliveStatus.remainingSeconds,
+      secondAuthSeconds: keepAliveStatus.secondAuthSeconds,
+      extendCount: keepAliveStatus.extendCount || 0,
+    };
+  });
+
   ipcMain.handle('neisAuto:copyText', (_e, text) => {
     clipboard.writeText(String(text || ''));
     return { ok: true };
@@ -3191,8 +3266,16 @@ function registerIpcHandlers() {
     }
 
     if (!neisTab || neisTab.view.webContents.isDestroyed()) {
+      const cfg = store.getAll();
+      const portalTab = findTabByService('portal');
+      if ((!portalTab || portalTab.view.webContents.isDestroyed()) && cfg.officeCode) {
+        const portalUrl = getServiceUrl('portal');
+        createOrFocusTab({ id: 'portal', key: 'portal', title: '업무포털', url: portalUrl, isService: true });
+        sendToast('🔑 업무포털 로그인이 필요합니다. 로그인을 마친 뒤 나이스자동입력기로 돌아와 다시 눌러 주세요.', 'warn');
+        return { ok: false, openedPortal: true, error: '업무포털 로그인 화면을 열었습니다. 로그인 완료 후 다시 버튼을 눌러 주세요.' };
+      }
       restoreView();
-      return { ok: false, error: '열려 있는 나이스 탭이 없습니다. 먼저 업무포털/나이스에 로그인해 주세요.' };
+      return { ok: false, error: '업무포털 로그인 후 나이스가 연결되어야 합니다. 먼저 업무포털에 로그인해 주세요.' };
     }
 
     const wc = neisTab.view.webContents;

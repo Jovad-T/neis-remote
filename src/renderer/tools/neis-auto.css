@@ -417,6 +417,54 @@ html, body {
   gap: 8px;
   flex-shrink: 0;
 }
+.neis-session-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 9px;
+  border-radius: 8px;
+  font-size: 11px;
+  font-weight: 800;
+  border: 1px solid #fed7aa;
+  background: #fff7ed;
+  color: #9a3412;
+}
+.neis-session-bar.ok {
+  border-color: #a7f3d0;
+  background: #ecfdf5;
+  color: #065f46;
+}
+.neis-session-bar.ready {
+  border-color: #bfdbfe;
+  background: #eff6ff;
+  color: #1e40af;
+}
+.neis-session-bar .ns-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.neis-session-bar .ns-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+.neis-session-bar .ns-btn {
+  border: 1px solid currentColor;
+  background: rgba(255, 255, 255, 0.85);
+  color: inherit;
+  border-radius: 6px;
+  padding: 2px 8px;
+  font-family: inherit;
+  font-size: 10.5px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.neis-session-bar .ns-btn:hover { background: #ffffff; }
 .dock-row-top {
   display: flex;
   align-items: center;

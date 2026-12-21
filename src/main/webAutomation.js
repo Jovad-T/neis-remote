@@ -54,6 +54,8 @@ async function runKeepAliveCheck(webContents, options = {}) {
     autoConfirmDialog = true,
     forceFallback = false,
     allowExtend = true,
+    allow2faExtend = true,
+    allowDialogConfirm = true,
     manualTrigger = false,
   } = options;
 
@@ -63,6 +65,7 @@ async function runKeepAliveCheck(webContents, options = {}) {
   }
 
   let extended = false;
+  let extended2fa = false;
   let extendReason = '';
   let minRemainingSeconds = null;
   let minSecondAuthSeconds = null;
@@ -74,6 +77,8 @@ async function runKeepAliveCheck(webContents, options = {}) {
     const autoConfirm = ${Boolean(autoConfirmDialog)};
     const forceFallback = ${Boolean(forceFallback)};
     const allowExtend = ${Boolean(allowExtend)};
+    const allow2faExtend = ${Boolean(allow2faExtend)};
+    const allowDialogConfirm = ${Boolean(allowDialogConfirm)};
     const manualTrigger = ${Boolean(manualTrigger)};
     const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -111,14 +116,18 @@ async function runKeepAliveCheck(webContents, options = {}) {
 
     const tryAutoConfirmDialog = () => {
       if (!autoConfirm) return null;
-      const dialogKeywords = ['연장하시겠습니까', '로그인 연장', '접속을 연장', '세션을 연장', '2차인증', '2차 인증', '인증시간', '자동 로그아웃', '로그아웃 예정'];
+      const strongKeywords = ['연장하시겠습니까', '로그인 연장', '접속을 연장', '세션을 연장', '시간을 연장', '자동 로그아웃', '로그아웃 예정', '자동으로 로그아웃'];
       const modals = document.querySelectorAll('[role="dialog"], [role="alertdialog"], .modal, .layer_pop, .cl-dialog, [id*="popup" i], [id*="dialog" i]');
       const modalLimit = Math.min(modals.length, 40);
       for (let i = 0; i < modalLimit; i++) {
         const modal = modals[i];
         const txt = (modal.textContent || '').replace(/\\s+/g, ' ');
         if (!txt || txt.length > 1500) continue;
-        if (!dialogKeywords.some((kw) => txt.includes(kw))) continue;
+        // 2차인증 최초 입력창(PIN/간편인증) 오클릭 방지: 2차인증 키워드는 반드시 연장/만료/로그아웃 문구와 함께 있을 때만 확인 클릭!
+        const hasStrong = strongKeywords.some((kw) => txt.includes(kw));
+        const has2faExtendMsg = /(?:2차\\s*인증|추가\\s*인증|인증\\s*시간)/.test(txt) && /(?:연장|만료|로그아웃|남았|유지)/.test(txt);
+        if (!hasStrong && !has2faExtendMsg) continue;
+        if (modal.querySelector('input[type="password"]')) continue;
         if (!isVisible(modal)) continue;
 
         const btns = modal.querySelectorAll('button, a, input[type="button"], input[type="submit"], [role="button"], .cl-button');
@@ -134,11 +143,11 @@ async function runKeepAliveCheck(webContents, options = {}) {
       return null;
     };
 
-    // 1) 이미 떠 있는 연장 / 2차인증 확인창 자동 클릭
-    if (allowExtend) {
+    // 1) 이미 떠 있는 연장 / 2차인증 만료 확인창은 쿨다운과 무관하게 즉시 자동 클릭
+    if (allowDialogConfirm) {
       const confirmedLbl = tryAutoConfirmDialog();
       if (confirmedLbl) {
-        return { extended: true, reason: '확인창 자동 클릭 (' + confirmedLbl + ')', remainingSeconds: null, secondAuthSeconds: null, sawTimer: true };
+        return { extended: true, extended2fa: true, reason: '확인창 자동 클릭 (' + confirmedLbl + ')', remainingSeconds: null, secondAuthSeconds: null, sawTimer: true };
       }
     }
 
@@ -213,17 +222,52 @@ async function runKeepAliveCheck(webContents, options = {}) {
 
     const reasons = [];
     let didExtend = false;
+    let didExtend2fa = false;
 
-    // 3) 2차인증 10분 이내 자동 연장 (또는 수동 연장 클릭 시에만 즉시 연장!)
-    const need2faExtend = allowExtend && secondAuthEl && (
+    const findExtendButton = (nearEl = null, prefer2fa = false) => {
+      const btns = Array.from(document.querySelectorAll('button, a, input[type="button"], input[type="submit"], [role="button"], .cl-button, span[onclick]')).slice(0, 320);
+      const nearRect = nearEl && nearEl.getBoundingClientRect ? nearEl.getBoundingClientRect() : null;
+      let best = null;
+      for (let i = 0; i < btns.length; i++) {
+        const el = btns[i];
+        const lbl = getFastLabel(el);
+        if (!lbl || lbl.length > 16 || !lbl.includes('연장')) continue;
+        if (lbl.includes('안내') || lbl.includes('기간연장')) continue;
+        if (!isVisible(el)) continue;
+        const is2faLbl = /2차|인증/.test(lbl);
+        if (prefer2fa && is2faLbl) return { el, lbl };
+        const isGeneralLbl = /^(연장|시간연장|접속연장|로그인연장|로그인 연장|인증연장|2차인증 연장|2차 인증 연장|연장하기)$/.test(lbl) || lbl.length <= 12;
+        if (!isGeneralLbl) continue;
+        let score = is2faLbl ? (prefer2fa ? 500 : 10) : 100;
+        if (nearRect) {
+          const er = el.getBoundingClientRect();
+          const dist = Math.hypot((er.left + er.right) / 2 - (nearRect.left + nearRect.right) / 2, (er.top + er.bottom) / 2 - (nearRect.top + nearRect.bottom) / 2);
+          if (dist < 220) score += (250 - dist);
+        }
+        if (!best || score > best.score) best = { el, lbl, score };
+      }
+      return best;
+    };
+
+    // 3) 2차인증 10분 이내 자동 연장 (전용 연장 버튼 + 타이머 요소 모두 안전 클릭 후 확인창 자동 승인)
+    const need2faExtend = allow2faExtend && secondAuthEl && (
       (secondAuthSec !== null && secondAuthSec <= secondAuthThresholdSec)
       || manualTrigger
     );
     if (need2faExtend) {
+      const btn2fa = findExtendButton(secondAuthEl, true);
+      if (btn2fa && btn2fa.el && btn2fa.el !== secondAuthEl) {
+        triggerElClick(btn2fa.el);
+        await wait(240);
+      }
       triggerElClick(secondAuthEl);
-      await wait(320);
-      tryAutoConfirmDialog();
+      await wait(450);
+      if (!tryAutoConfirmDialog()) {
+        await wait(320);
+        tryAutoConfirmDialog();
+      }
       didExtend = true;
+      didExtend2fa = true;
       reasons.push(
         secondAuthSec !== null
           ? '2차인증 ' + Math.floor(secondAuthSec / 60) + '분 ' + (secondAuthSec % 60) + '초 → 자동 연장'
@@ -238,28 +282,14 @@ async function runKeepAliveCheck(webContents, options = {}) {
       || (forceFallback && !sawTimer)
     );
     if (needLoginExtend) {
-      let extendBtn = null;
-      let extendLabel = '';
-      const btns = document.querySelectorAll('button, a, input[type="button"], input[type="submit"], [role="button"], .cl-button, span[onclick]');
-      const btnLimit = Math.min(btns.length, 300);
-      for (let i = 0; i < btnLimit; i++) {
-        const el = btns[i];
-        const lbl = getFastLabel(el);
-        if (!lbl || lbl.length > 14 || !lbl.includes('연장')) continue;
-        if (lbl.includes('안내') || lbl.includes('기간연장')) continue;
-        if (/^(연장|시간연장|접속연장|로그인연장|로그인 연장|인증연장|2차인증 연장|연장하기)$/.test(lbl) || lbl.length <= 12) {
-          if (isVisible(el)) {
-            extendBtn = el;
-            extendLabel = lbl;
-            break;
-          }
-        }
-      }
+      const foundBtn = findExtendButton(loginEl, false);
+      const extendBtn = foundBtn ? foundBtn.el : null;
+      const extendLabel = foundBtn ? foundBtn.lbl : '';
 
       const targetBtn = extendBtn || loginEl;
       if (targetBtn) {
         triggerElClick(targetBtn);
-        await wait(320);
+        await wait(420);
         tryAutoConfirmDialog();
         didExtend = true;
         reasons.push(
@@ -272,6 +302,7 @@ async function runKeepAliveCheck(webContents, options = {}) {
 
     return {
       extended: didExtend,
+      extended2fa: didExtend2fa,
       reason: reasons.join(' / '),
       remainingSeconds: loginSec,
       secondAuthSeconds: secondAuthSec,
@@ -292,6 +323,7 @@ async function runKeepAliveCheck(webContents, options = {}) {
     if (res.secondAuthSeconds !== null && (minSecondAuthSeconds === null || res.secondAuthSeconds < minSecondAuthSeconds)) {
       minSecondAuthSeconds = res.secondAuthSeconds;
     }
+    if (res.extended2fa) extended2fa = true;
     if (res.extended && !extended) {
       extended = true;
       extendReason = res.reason;
@@ -300,6 +332,7 @@ async function runKeepAliveCheck(webContents, options = {}) {
 
   return {
     extended,
+    extended2fa,
     reason: extendReason,
     remainingSeconds: minRemainingSeconds,
     secondAuthSeconds: minSecondAuthSeconds,

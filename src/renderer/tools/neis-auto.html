@@ -122,6 +122,13 @@
     <section class="editor-pane" id="editorPane">
       <!-- 상단 4세대 나이스 라이브 연동 독 -->
       <div class="neis-dock">
+        <div class="neis-session-bar warn" id="neisSessionBar">
+          <span class="ns-text" id="neisSessionText">🔑 업무포털 · 나이스 연결 상태 확인 중…</span>
+          <div class="ns-actions">
+            <button type="button" class="ns-btn" id="btnNeisOpenPortal">🔑 업무포털 로그인</button>
+            <button type="button" class="ns-btn hidden" id="btnNeisExtendNow" title="로그인·2차인증 시간 지금 바로 연장">🛡 지금 연장</button>
+          </div>
+        </div>
         <div class="dock-row-top">
           <div class="dock-group">
             <select id="fillStrategySelect" class="na-select" title="나이스 기존 입력 내용 처리 방식">

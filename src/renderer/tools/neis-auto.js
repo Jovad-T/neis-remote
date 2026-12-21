@@ -2979,6 +2979,70 @@
     document.querySelectorAll('[data-close]').forEach((b) => {
       b.addEventListener('click', () => $(b.dataset.close).classList.add('hidden'));
     });
+
+    // 업무포털 로그인 열기 & 로그인/2차인증 즉시 연장
+    if ($('btnNeisOpenPortal')) {
+      $('btnNeisOpenPortal').addEventListener('click', async () => {
+        if (typeof api.openPortalLogin === 'function') {
+          await api.openPortalLogin();
+        }
+      });
+    }
+    if ($('btnNeisExtendNow')) {
+      $('btnNeisExtendNow').addEventListener('click', async () => {
+        if (typeof api.extendSessionNow === 'function') {
+          await api.extendSessionNow();
+          await refreshNeisSessionBar();
+        }
+      });
+    }
+  }
+
+  function formatRemainMin(sec) {
+    if (typeof sec !== 'number' || Number.isNaN(sec) || sec < 0) return '';
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    return m > 0 ? `${m}분` : `${s}초`;
+  }
+
+  async function refreshNeisSessionBar() {
+    const bar = $('neisSessionBar');
+    const txt = $('neisSessionText');
+    const btnPortal = $('btnNeisOpenPortal');
+    const btnExt = $('btnNeisExtendNow');
+    if (!bar || !txt || typeof api.getSessionStatus !== 'function') return;
+    try {
+      const st = await api.getSessionStatus();
+      if (!st || !st.ok) return;
+      const kaTag = st.keepAliveEnabled ? '자동연장 ON' : '자동연장 OFF';
+      const timeParts = [];
+      const loginStr = formatRemainMin(st.remainingSeconds);
+      const auth2Str = formatRemainMin(st.secondAuthSeconds);
+      if (loginStr) timeParts.push(`로그인 ${loginStr}`);
+      if (auth2Str) timeParts.push(`2차인증 ${auth2Str}`);
+      const timeSuffix = timeParts.length > 0 ? ` (${timeParts.join(' · ')})` : '';
+
+      if (st.neisReady) {
+        bar.className = 'neis-session-bar ok';
+        txt.textContent = `🟢 나이스 로그인됨 · ${kaTag}${timeSuffix}`;
+        if (btnPortal) btnPortal.classList.add('hidden');
+        if (btnExt) btnExt.classList.remove('hidden');
+      } else if (st.portalReady || st.neisOpen) {
+        bar.className = 'neis-session-bar ready';
+        txt.textContent = st.portalReady
+          ? `🟡 업무포털 로그인됨 · ${kaTag}${timeSuffix} (명렬·입력 시 나이스 자동 연결)`
+          : `🟡 나이스 로그인 화면 열림 · 로그인 완료 후 이용하세요`;
+        if (btnPortal) btnPortal.classList.toggle('hidden', Boolean(st.portalReady));
+        if (btnExt) btnExt.classList.toggle('hidden', !st.portalReady);
+      } else {
+        bar.className = 'neis-session-bar warn';
+        txt.textContent = '🔴 업무포털 로그인 필요 — 나이스 명렬·자동입력은 로그인 후 작동합니다';
+        if (btnPortal) btnPortal.classList.remove('hidden');
+        if (btnExt) btnExt.classList.add('hidden');
+      }
+    } catch {
+      // ignore
+    }
   }
 
   async function init() {
@@ -3030,6 +3094,8 @@
     renderModeHeader();
     renderRosterTable();
     renderDetailPanel();
+    refreshNeisSessionBar();
+    setInterval(refreshNeisSessionBar, 10000);
     // 백그라운드로 초기 교차 점검 실행해 좌측 점검기 알림 점 표시
     api.runAudit({
       datasets: persisted.datasets || {},
