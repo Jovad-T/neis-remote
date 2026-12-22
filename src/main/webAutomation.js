@@ -91,8 +91,15 @@ async function runKeepAliveCheck(webContents, options = {}) {
     };
 
     const getFastLabel = (el) => {
-      const raw = el.value || el.textContent || el.getAttribute('title') || el.getAttribute('aria-label') || '';
-      return String(raw).replace(/\\s+/g, ' ').trim();
+      if (!el) return '';
+      const clean = (v) => String(v || '').replace(/\\s+/g, ' ').trim();
+      const t = clean(el.value) || clean(el.textContent) || clean(el.getAttribute && el.getAttribute('title')) || clean(el.getAttribute && el.getAttribute('aria-label')) || clean(el.getAttribute && el.getAttribute('alt'));
+      if (t) return t;
+      const img = el.querySelector && el.querySelector('img[alt], [title], [aria-label]');
+      if (img) {
+        return clean(img.getAttribute('alt')) || clean(img.getAttribute('title')) || clean(img.getAttribute('aria-label'));
+      }
+      return '';
     };
 
     const triggerElClick = (el) => {
@@ -225,28 +232,88 @@ async function runKeepAliveCheck(webContents, options = {}) {
     let didExtend2fa = false;
 
     const findExtendButton = (nearEl = null, prefer2fa = false) => {
-      const btns = Array.from(document.querySelectorAll('button, a, input[type="button"], input[type="submit"], [role="button"], .cl-button, span[onclick]')).slice(0, 320);
       const nearRect = nearEl && nearEl.getBoundingClientRect ? nearEl.getBoundingClientRect() : null;
-      let best = null;
-      for (let i = 0; i < btns.length; i++) {
-        const el = btns[i];
-        const lbl = getFastLabel(el);
-        if (!lbl || lbl.length > 16 || !lbl.includes('연장')) continue;
-        if (lbl.includes('안내') || lbl.includes('기간연장')) continue;
-        if (!isVisible(el)) continue;
-        const is2faLbl = /2차|인증/.test(lbl);
-        if (prefer2fa && is2faLbl) return { el, lbl };
-        const isGeneralLbl = /^(연장|시간연장|접속연장|로그인연장|로그인 연장|인증연장|2차인증 연장|2차 인증 연장|연장하기)$/.test(lbl) || lbl.length <= 12;
-        if (!isGeneralLbl) continue;
-        let score = is2faLbl ? (prefer2fa ? 500 : 10) : 100;
-        if (nearRect) {
-          const er = el.getBoundingClientRect();
-          const dist = Math.hypot((er.left + er.right) / 2 - (nearRect.left + nearRect.right) / 2, (er.top + er.bottom) / 2 - (nearRect.top + nearRect.bottom) / 2);
-          if (dist < 220) score += (250 - dist);
+      const selector = 'button, a, input[type="button"], input[type="submit"], [role="button"], .cl-button, [onclick], [title*="연장"], [aria-label*="연장"], [alt*="연장"], [id*="extend" i], [class*="extend" i], [id*="renew" i], [class*="renew" i]';
+      const seen = new Set();
+      const candidates = [];
+      const addNode = (el) => {
+        if (!el || seen.has(el)) return;
+        seen.add(el);
+        candidates.push(el);
+      };
+
+      // 1) 타이머 요소의 부모/형제 영역(최대 3단계 상위) 우선 탐색
+      if (nearEl) {
+        let p = nearEl.parentElement;
+        for (let depth = 0; depth < 3 && p; depth += 1) {
+          p.querySelectorAll(selector + ', span, i, img, svg').forEach((n) => {
+            if (n !== nearEl && !n.contains(nearEl)) addNode(n);
+          });
+          p = p.parentElement;
         }
-        if (!best || score > best.score) best = { el, lbl, score };
       }
-      return best;
+      // 2) 문서 전체의 연장/갱신 후보 탐색
+      const allBtns = document.querySelectorAll(selector);
+      const limit = Math.min(allBtns.length, 450);
+      for (let i = 0; i < limit; i++) addNode(allBtns[i]);
+
+      let best = null;
+      for (let i = 0; i < candidates.length; i++) {
+        const el = candidates[i];
+        if (!isVisible(el)) continue;
+        const er = el.getBoundingClientRect();
+        if (er.top > 180) continue; // 상단 헤더 영역만 대상 (본문 오클릭 방지)
+        const lbl = getFastLabel(el);
+        const idCls = ((el.id || '') + ' ' + (typeof el.className === 'string' ? el.className : '')).toLowerCase();
+        const hasExtendText = Boolean(lbl && lbl.length <= 16 && !lbl.includes('안내') && !lbl.includes('기간연장') && /(?:연장|갱신|초기화|새로고침)/.test(lbl));
+        const hasExtendAttr = /(?:extend|renew|session.*(?:btn|refresh|reset)|time.*(?:btn|refresh|reset))/.test(idCls);
+
+        let dist = 9999;
+        if (nearRect) {
+          dist = Math.hypot((er.left + er.right) / 2 - (nearRect.left + nearRect.right) / 2, (er.top + er.bottom) / 2 - (nearRect.top + nearRect.bottom) / 2);
+        }
+        // 텍스트가 '연장/갱신'이거나, 타이머 바로 옆(140px 이내)에 있는 extend/renew/refresh 아이콘 버튼만 허용
+        if (!hasExtendText && !(hasExtendAttr && dist < 140)) continue;
+        // '초기화/새로고침'은 타이머 바로 옆(140px 이내)일 때만 허용 (글꼴크기 초기화 등 오클릭 방지!)
+        if (hasExtendText && !lbl.includes('연장') && dist >= 140) continue;
+
+        const is2faLbl = /2차|인증/.test(lbl);
+        if (prefer2fa && is2faLbl) return { el, lbl: lbl || '2차인증 연장' };
+        let score = is2faLbl ? (prefer2fa ? 500 : 10) : (lbl.includes('연장') ? 150 : 80);
+        if (dist < 220) score += (250 - dist);
+        if (!best || score > best.score) best = { el, lbl: lbl || '연장 버튼', score };
+      }
+      if (best) return best;
+
+      // 3) 타이머 바로 오른쪽에 붙은 원형 새로고침(↺) 아이콘 버튼 폴백 (예: "59:45후에 로그아웃됩니다. [↺]")
+      if (nearEl && nearRect) {
+        const nearCy = nearRect.top + nearRect.height / 2;
+        const container = nearEl.closest('header, .header, .gnb, .top, .util, .cl-layout-header') || (nearEl.parentElement && nearEl.parentElement.parentElement) || document.body;
+        const adjEls = container.querySelectorAll('button, a, [role="button"], .cl-button, [onclick], input[type="button"], span, div, i, img, svg');
+        let adjBest = null;
+        const adjLimit = Math.min(adjEls.length, 400);
+        for (let i = 0; i < adjLimit; i++) {
+          const el = adjEls[i];
+          if (el === nearEl || el.contains(nearEl) || nearEl.contains(el) || !isVisible(el)) continue;
+          const er = el.getBoundingClientRect();
+          if (er.width < 16 || er.width > 56 || er.height < 16 || er.height > 56) continue;
+          const cy = er.top + er.height / 2;
+          if (Math.abs(cy - nearCy) > 32) continue;
+          if (er.left < nearRect.left || er.left - nearRect.right > 240) continue;
+          const lbl = getFastLabel(el);
+          if (lbl && /(로그아웃|종료|닫기|취소|메뉴|검색|도움말|글꼴|다크)/.test(lbl)) continue;
+          const tag = el.tagName;
+          const isClickable = tag === 'BUTTON' || tag === 'A' || tag === 'INPUT' || el.getAttribute('role') === 'button' || el.hasAttribute('onclick') || window.getComputedStyle(el).cursor === 'pointer';
+          if (!isClickable) continue;
+          const dx = Math.max(0, er.left - nearRect.right);
+          const score = (tag === 'BUTTON' || tag === 'A' ? 220 : 160) - dx * 0.5;
+          if (!adjBest || score > adjBest.score) {
+            adjBest = { el, lbl: lbl || '연장 아이콘', score };
+          }
+        }
+        if (adjBest) return adjBest;
+      }
+      return null;
     };
 
     // 3) 2차인증 10분 이내 자동 연장 (전용 연장 버튼 + 타이머 요소 모두 안전 클릭 후 확인창 자동 승인)
@@ -289,14 +356,22 @@ async function runKeepAliveCheck(webContents, options = {}) {
       const targetBtn = extendBtn || loginEl;
       if (targetBtn) {
         triggerElClick(targetBtn);
-        await wait(420);
+        await wait(450);
         tryAutoConfirmDialog();
-        didExtend = true;
-        reasons.push(
-          loginSec !== null
-            ? '로그인 ' + Math.floor(loginSec / 60) + '분 ' + (loginSec % 60) + '초 → [' + (extendLabel || '시간 클릭') + '] 연장'
-            : '주기적 자동 연장 → [' + (extendLabel || '시간 클릭') + ']',
-        );
+        await wait(250);
+        const afterSec = loginEl ? parseTimeSec((loginEl.textContent || '').replace(/\\s+/g, ' ').trim()) : null;
+        // 연장 버튼을 못 찾고 시간 텍스트만 클릭했는데 시간이 실제로 늘어나지 않았다면, 연장 완료로 오보하지 않음
+        const actuallyIncreased = (loginSec !== null && afterSec !== null && afterSec > loginSec);
+        if (extendBtn || actuallyIncreased || !loginEl) {
+          didExtend = true;
+          const afterStr = actuallyIncreased ? ' → ' + Math.floor(afterSec / 60) + '분 ' + (afterSec % 60) + '초' : '';
+          reasons.push(
+            loginSec !== null
+              ? '로그인 ' + Math.floor(loginSec / 60) + '분 ' + (loginSec % 60) + '초' + afterStr + ' (' + (extendLabel || '시간 클릭') + ')'
+              : '주기적 자동 연장 (' + (extendLabel || '시간 클릭') + ')',
+          );
+          if (actuallyIncreased) loginSec = afterSec;
+        }
       }
     }
 
