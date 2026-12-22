@@ -3850,8 +3850,9 @@ function registerIpcHandlers() {
   ipcMain.handle('neisAuto:runAudit', (_e, payload = {}) => {
     const datasets = payload.datasets || (store.getNeisAutoState().datasets || {});
     const creativeSubArea = payload.creativeSubArea || store.getNeisAutoState().creativeSubArea || 'auto';
+    const behaviorMaxBytes = Number(payload.behaviorMaxBytes || store.getNeisAutoState().behaviorMaxBytes) === 1500 ? 1500 : 900;
     const scopeMode = payload.scopeMode || 'all';
-    const report = runCrossAuditDatasets(datasets, { creativeSubArea, scopeMode });
+    const report = runCrossAuditDatasets(datasets, { creativeSubArea, scopeMode, behaviorMaxBytes });
     return { ok: true, ...report };
   });
 

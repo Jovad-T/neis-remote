@@ -236,7 +236,14 @@
     return modes.find((m) => m.id === activeMode) || modes[0] || { id: 'setuk', name: '과목별 세특', maxBytes: 1500, desc: '' };
   }
 
+  function getBehaviorMaxBytes() {
+    return Number(persisted.behaviorMaxBytes) === 1500 ? 1500 : 900;
+  }
+
   function getMaxBytes() {
+    if (activeMode === 'behavior' || activeMode === 'behaviorNuga') {
+      return getBehaviorMaxBytes();
+    }
     const meta = getActiveModeMeta();
     if ((activeMode === 'creative' || activeMode === 'creativeNuga') && Array.isArray(meta.subAreas)) {
       const sub = meta.subAreas.find((s) => s.id === (persisted.creativeSubArea || 'auto'));
@@ -374,6 +381,7 @@
       const patch = {
         activeMode: activeMode === 'audit' ? (persisted.activeMode || 'setuk') : activeMode,
         creativeSubArea: persisted.creativeSubArea,
+        behaviorMaxBytes: getBehaviorMaxBytes(),
         subjectName: persisted.subjectName,
         fillStrategy: persisted.fillStrategy,
         useNugaForAi: persisted.useNugaForAi !== false,
@@ -410,44 +418,84 @@
     {
       category: '대학명',
       severity: 'error',
-      pattern: /(?:서울대|연세대|고려대|카이스트|KAIST|포스텍|POSTECH|서강대|성균관대|한양대|중앙대|경희대|한국외대|서울시립대|이화여대|숙명여대|건국대|동국대|홍익대|부산대|경북대|전남대|충남대|전북대|충북대|인하대|아주대|하버드|스탠퍼드|MIT|옥스퍼드|케임브리지|[가-힣]{2,8}대학교)/gi,
-      tip: '특정 대학명은 기재 금지입니다. "대학 탐방", "관련 학과" 등으로 순화하세요.',
+      pattern: /(?:(?<![A-Za-z])(?:KAIST|POSTECH|UNIST|DGIST|GIST|KENTECH|MIT|UCLA|NYU|Caltech)(?![A-Za-z])|서울대|연세대|고려대|카이스트|포스텍|유니스트|디지스트|지스트|켄텍|서강대|성균관대|한양대|중앙대|경희대|한국외대|서울시립대|이화여대|숙명여대|건국대|동국대|홍익대|국민대|숭실대|세종대|단국대|광운대|명지대|상명대|가톨릭대|가천대|인하대|아주대|부산대|부경대|동아대|경북대|영남대|계명대|전남대|조선대|충남대|충북대|전북대|강원대|제주대|경상대|경찰대|육군사관학교|해군사관학교|공군사관학교|국군간호사관학교|하버드|스탠퍼드|예일대|프린스턴|콜롬비아대|옥스퍼드|케임브리지|버클리|도쿄대|칭화대|베이징대|[가-힣]{2,8}(?:대학교|교육대학|교대|대학원|전문대|과기원))/gi,
+      tip: '특정 대학·과기원·교대·사관학교·대학원 명칭은 기재 금지입니다. "대학 탐방", "관련 학과" 등으로 순화하세요.',
     },
     {
-      category: '공인어학시험',
+      category: '공인어학·인증시험',
       severity: 'error',
-      pattern: /(?:TOEIC|토익|TOEFL|토플|TEPS|텝스|IELTS|아이엘츠|HSK|JLPT|JPT|DELF|DELE|OPIc|오픽|G-TELP|지텔프|FLEX)/gi,
-      tip: '공인어학시험 명칭·점수는 기재 금지 항목입니다.',
+      pattern: /(?:(?<![A-Za-z])(?:TOEIC(?:\s*Speaking)?|TOEFL|TEPS(?:-S)?|IELTS|HSK|JLPT|JPT|DELF|DALF|DELE|TCF|TestDaF|TORFL|OPIc|G-TELP|FLEX|PELT|TOSEL|TESOL|BCT|CPT|SAT|ACT|GRE|GMAT|ITQ|GTQ|MOS|K-MOOC)(?![A-Za-z])|(?<![A-Za-z])(?:AP|IB)\s*(?:시험|점수|성적|과목|미적분|물리|화학|생물|\d+점)|토익(?:\s*스피킹)?|토플|텝스|아이엘츠|오픽|지텔프|토셀|한국사능력검정(?:시험)?|한능검|KBS\s*한국어능력시험|한자능력검정(?:시험)?|컴퓨터활용능력|컴활|정보처리기능사|워드프로세서\s*\d급|민간\s*자격(?:증)?|어학\s*(?:성적|점수|등급))/gi,
+      tip: '공인어학시험·해외 표준시험(SAT/ACT 등)·민간자격 및 인증시험 명칭·점수는 기재 금지입니다.',
     },
     {
-      category: '교외수상·논문·특허',
+      category: '교외수상·대회·논문·특허·모의고사',
       severity: 'error',
-      pattern: /(?:교외\s*(?:수상|대회|입상)|올림피아드|학술지\s*게재|논문\s*(?:발표|투고|게재|등재)|특허\s*(?:출원|등록)|도서\s*출간|모의고사\s*(?:등급|백분위|성적)|수능\s*(?:등급|점수)|KMO|KPhO|KChO)/gi,
-      tip: '교외 대회·수상, 논문·특허, 모의고사 성적은 생기부 기재 금지입니다.',
+      pattern: /(?:교외\s*(?:수상|대회|입상|경시|활동|체험|캠프|봉사|장학)|올림피아드|학술지\s*(?:게재|투고|등재)|소논문|(?<![A-Za-z])R&E(?![A-Za-z])|논문\s*(?:발표|투고|게재|등재|작성)|특허\s*(?:출원|등록)|도서\s*출간|출판\s*등록|모의고사\s*(?:등급|백분위|성적|점수|\d등급)|수능\s*(?:등급|점수|백분위|\d등급)|모의유엔|(?<![A-Za-z])(?:MUN|KMO|KPhO|KChO|KBO|KAO|KOI|KSCY)(?![A-Za-z])|어학\s*연수|해외\s*(?:어학연수|유학|봉사|캠프)|장학금\s*(?:수혜|수여|지급)|장학생\s*선발)/gi,
+      tip: '교외 대회·수상·캠프·장학금, 소논문(R&E)·논문·특허, 모의고사·수능 성적, 어학연수는 기재 금지입니다.',
     },
     {
-      category: '기관·상호·브랜드명',
+      category: '방과후학교·자율동아리 기재금지',
+      severity: 'error',
+      skipModes: ['attendance'],
+      pattern: /(?:방과후\s*(?:학교|수업|강좌|프로그램|활동)|자율\s*동아리|교외\s*동아리|사설\s*동아리)/gi,
+      tip: '방과후학교 활동 내용과 자율동아리는 현행 교육부 기재요령상 세특·창체·행특에 기재 금지입니다.',
+    },
+    {
+      category: '부모·친인척 사회경제적 지위',
+      severity: 'error',
+      pattern: /(?:(?:아버지|어머니|부친|모친|부모(?:님)?|친척|외삼촌|삼촌|고모|이모|할아버지|할머니|조부|조모|형|오빠|누나|언니)(?:이|가|은|는|의|께서)?\s*(?:의사|치과의사|한의사|약사|수의사|교수|박사|변호사|판사|검사|변리사|회계사|세무사|외교관|국회의원|파일럿|조종사|대표|사장|임원|CEO|공무원|기업인|사업가?|회사|병원|의원|로펌|법무법인|대기업|직업)|(?:유복한|부유한|넉넉한)\s*(?:가정|환경|집안)|경제적(?:으로)?\s*(?:여유|풍족|부유)|고소득|자산가|금수저)/gi,
+      tip: '부모·친인척의 직업·직장·학력 등 사회·경제적 지위를 암시하는 표현은 기재 금지입니다.',
+    },
+    {
+      category: '질병·장애·가정환경 민감정보',
+      severity: 'error',
+      pattern: /(?:(?<![A-Za-z])ADHD(?![A-Za-z])|아스퍼거|자폐(?:스펙트럼)?|틱\s*장애|우울증|공황\s*장애|불안\s*장애|조현병|정신과\s*(?:진료|치료|상담|약)|약물\s*(?:복용|치료)|장애\s*(?:등급|등록|판정)|기초생활\s*수급|차상위\s*계층|한부모\s*가정|조손\s*가정|결손\s*가정|다문화\s*가정|부모(?:님)?(?:의)?\s*이혼|가정\s*불화|가정\s*폭력|생활고)/gi,
+      tip: '학생·가정의 질병명, 장애, 가정환경 등 민감한 개인정보는 인권·개인정보 보호 원칙상 기재 금지입니다.',
+    },
+    {
+      category: '학교폭력 임의 기재',
+      severity: 'error',
+      skipModes: ['attendance'],
+      pattern: /(?:학교폭력\s*(?:조치|처분|위원회|대책심의위원회|가해|피해|신고)|학폭위|서면사과|출석정지|학급교체|전학\s*조치|퇴학\s*처분|[1-9]호\s*조치)/gi,
+      tip: '학교폭력 조치사항은 전용 란에만 입력하며 세특·창체·행특에 임의로 서술하지 않습니다.',
+    },
+    {
+      category: '기관·상호·플랫폼·교재명',
       severity: 'warn',
-      pattern: /(?:삼성전자|현대자동차|LG전자|SK하이닉스|네이버|카카오|구글|애플|유튜브|인스타그램|페이스북|틱톡|넷플릭스|EBS|메가스터디|대성마이맥|이투스|청담어학원|정상어학원)/gi,
-      tip: '특정 기업·상호명은 일반 명칭(예: 동영상 플랫폼, 온라인 강의, IT 기업)으로 순화하세요.',
-    },
-    {
-      category: '부모·가족 사회경제적 지위',
-      severity: 'error',
-      pattern: /(?:아버지(?:가|는|의)?\s*(?:의사|교수|변호사|판사|검사|대표|사장|사업|공무원)|어머니(?:가|는|의)?\s*(?:의사|교수|변호사|판사|검사|대표|사장|사업|공무원)|부모님(?:의)?\s*(?:직업|사업|회사|병원)|유복한\s*가정|경제적(?:으로)?\s*(?:여유|풍족))/gi,
-      tip: '부모·친인척의 사회·경제적 지위 암시 표현은 기재 금지입니다.',
+      pattern: /(?:삼성전자|현대자동차|기아자동차|LG전자|SK하이닉스|포스코|네이버|카카오|구글|애플|유튜브|인스타그램|페이스북|틱톡|넷플릭스|쿠팡|배달의민족|스타벅스|올리브영|다이소|EBS|메가스터디|대성마이맥|이투스|청담어학원|정상어학원|챗GPT|(?<![A-Za-z])(?:ChatGPT|Gemini|Claude|Notion|Canva|Padlet|Kahoot)(?![A-Za-z])|제미나이|클로드|노션|캔바|미리캔버스|패들렛|카훗|개념원리|자이스토리|마더텅|수능특강|수능완성|블랙라벨|쎈\s*수학|일품\s*수학|매3비|매3문|워드마스터|능률보카)/gi,
+      tip: '특정 기업·플랫폼·AI 서비스·사설 교재명은 일반 명칭(예: 생성형 AI, 동영상 플랫폼, 협업 도구, 참고서)으로 순화하세요.',
     },
     {
       category: '교내 수상 중복·자격증',
       severity: 'warn',
-      pattern: /(?:(?:최우수상|우수상|장려상|대상|금상|은상|동상)\s*(?:을|를)?\s*수상|자격증(?:을|를)?\s*취득)/gi,
+      pattern: /(?:(?:최우수상|우수상|장려상|대상|금상|은상|동상|입상|수상)\s*(?:을|를)?\s*(?:수상|받음|차지|거둠)|대회에서\s*(?:1위|2위|3위|입상|수상)|자격증(?:을|를)?\s*(?:취득|보유|합격))/gi,
       tip: '수상 실적·자격증 취득 자체보다는 활동 과정 중심으로 서술하는 것을 권장합니다.',
     },
     {
       category: '사교육 유발 표현',
       severity: 'warn',
-      pattern: /(?:학원(?:에서|을|에|의)?|과외(?:를|로|에서)?|사교육|선행\s*학습|인강)/gi,
-      tip: '학원·과외·선행학습 등 사교육 유발 표현은 생기부에 기재하지 않습니다.',
+      pattern: /(?:학원(?:에서|을|에|의)?|과외(?:를|로|에서)?|사교육|선행\s*학습|인강|인터넷\s*강의)/gi,
+      tip: '학원·과외·선행학습·인강 등 사교육 유발 표현은 생기부에 기재하지 않습니다.',
+    },
+    {
+      category: 'URL·이메일·외부인물 실명',
+      severity: 'warn',
+      pattern: /(?:https?:\/\/\S+|www\.[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}|[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}|(?<![가-힣])[가-힣]{2,4}\s*(?:강사|교수|박사|원장|대표|변호사|의사|기자)(?:님|의|와|과|에게)?)/gi,
+      tip: '웹 주소(URL)·이메일·외부 강사/전문가 실명은 적지 않고 "관련 누리집", "전문가 특강" 등으로 일반화하세요.',
+    },
+    {
+      category: '부정적 단정·은어 표현',
+      severity: 'warn',
+      skipModes: ['attendance'],
+      pattern: /(?:불성실함|무책임함|이기적임|게으름|나태함|산만하기만|집중력이\s*전혀\s*없|능력이\s*(?:매우\s*)?부족함|태도가\s*불량함|문제아|꿀잼|노잼|갓생|레전드|어그로|멘붕|캐리함|존맛|개꿀|찐친)/gi,
+      tip: '단점은 단정·낙인 표현 대신 변화 가능성과 개선 노력을 함께 서술하고, 은어·신조어는 표준어로 순화하세요.',
+    },
+    {
+      category: '출결 단기 병명 기재 유의',
+      severity: 'warn',
+      onlyModes: ['attendance'],
+      pattern: /(?:감기|몸살|독감|장염|복통|두통|치통|생리통|비염|코로나|인플루엔자|고열|구토|설사|발열|어지럼증|안과|치과|내과|이비인후과)/g,
+      tip: '출결 특기사항에는 단기 질병결석의 구체적 병명·진료과를 적지 않는 것이 원칙입니다. (장기결석·반복 사유만 확인 후 기재)',
     },
   ];
 
@@ -559,8 +607,10 @@
     }
 
     if (raw.trim()) {
-      // 1) 교육부 기재금지어
+      // 1) 교육부 기재금지어 · 유의사항
       for (const rule of PROHIBITED_RULES) {
+        if (Array.isArray(rule.onlyModes) && !rule.onlyModes.includes(activeMode)) continue;
+        if (Array.isArray(rule.skipModes) && rule.skipModes.includes(activeMode)) continue;
         rule.pattern.lastIndex = 0;
         const hits = new Set();
         let m;
@@ -1280,6 +1330,7 @@
     const res = await api.runAudit({
       datasets: persisted.datasets || {},
       creativeSubArea: persisted.creativeSubArea || 'auto',
+      behaviorMaxBytes: getBehaviorMaxBytes(),
       scopeMode: auditScope,
     });
     if (res && res.ok) {
@@ -1324,8 +1375,26 @@
       ? ` (${subLabelMap[persisted.creativeSubArea || 'auto'] || '자율·자치'})`
       : '';
     $('activeModeTitle').textContent = `${meta.name}${subTitle} 자동입력`;
-    $('activeModeDesc').textContent = meta.desc;
+    if (activeMode === 'behavior') {
+      const bMax = getBehaviorMaxBytes();
+      $('activeModeDesc').textContent = bMax === 1500
+        ? '행동특성 및 종합의견 (1,500 Byte · 한글 약 500자 · 2015 개정 교육과정)'
+        : '행동특성 및 종합의견 (900 Byte · 한글 약 300자 · 2022 개정 교육과정)';
+    } else {
+      $('activeModeDesc').textContent = meta.desc;
+    }
     $('byteLimitBadge').textContent = `최대 ${maxB.toLocaleString('ko-KR')} B`;
+
+    const behSel = $('behaviorByteSelect');
+    if (behSel) {
+      const isBeh = activeMode === 'behavior' || activeMode === 'behaviorNuga';
+      behSel.classList.toggle('hidden', !isBeh);
+      behSel.value = String(getBehaviorMaxBytes());
+    }
+    const auditBehOpt = $('auditScopeSelect') && $('auditScopeSelect').querySelector('option[value="behavior"]');
+    if (auditBehOpt) {
+      auditBehOpt.textContent = `행동특성 · 종합의견 (${getBehaviorMaxBytes().toLocaleString('ko-KR')}B)`;
+    }
 
     // 창체/창체누가는 상단 3분할 서브 탭으로 표시 (우측 중복 드롭다운은 숨김)
     $('creativeSubAreaSelect').classList.add('hidden');
@@ -1641,6 +1710,15 @@
     $('creativeSubAreaSelect').addEventListener('change', () => {
       switchCreativeSub($('creativeSubAreaSelect').value);
     });
+    if ($('behaviorByteSelect')) {
+      $('behaviorByteSelect').addEventListener('change', () => {
+        persisted.behaviorMaxBytes = Number($('behaviorByteSelect').value) === 1500 ? 1500 : 900;
+        renderModeHeader();
+        renderRosterTable();
+        renderDetailPanel();
+        scheduleSave();
+      });
+    }
     $('subjectNameInput').addEventListener('input', () => {
       persisted.subjectName = $('subjectNameInput').value;
       scheduleSave();
@@ -2109,7 +2187,146 @@
     let promptStudioMode = 'single'; // 'single' | 'batch'
     let promptStudioTask = 'generate'; // 'generate' | 'trim' | 'polish' | 'proofread'
     let promptAuditTarget = null; // 생기부 점검기에서 열었을 때 대상 auditItem
-    const pmState = { includeExisting: false, onlyEmpty: false };
+    const pmState = { includeExisting: false, onlyEmpty: false, includeAllActivities: true };
+
+    const getPromptTargetDatasetKey = () => {
+      if (promptAuditTarget && promptAuditTarget.modeId) return promptAuditTarget.modeId;
+      return getDatasetKey(activeMode, persisted.creativeSubArea);
+    };
+
+    const getPromptTargetBaseMode = () => {
+      if (promptAuditTarget) return promptAuditTarget.baseMode || String(promptAuditTarget.modeId || '').split('::')[0];
+      if (activeMode === 'creative') return `creative_${persisted.creativeSubArea || 'auto'}`;
+      return activeMode;
+    };
+
+    // 학생 1명의 전 영역 활동(진로희망/진로활동 · 자율·자치 · 동아리 · 세특 · 행특 · 출결 · 누가기록) 자동 수집
+    const collectStudentCrossActivities = (st, { excludeDatasetKey = '', maxPerItem = 360 } = {}) => {
+      if (!st) return [];
+      const targetName = String(st.name || '').trim();
+      const targetParts = parseStudentIdParts(st.no, st.grade, st.classNo);
+      if (!targetName) return [];
+
+      const isSameStudent = (cand) => {
+        if (!cand) return false;
+        if (String(cand.name || '').trim() !== targetName) return false;
+        const cp = parseStudentIdParts(cand.no, cand.grade, cand.classNo);
+        if (targetParts.grade && cp.grade && targetParts.grade !== cp.grade) return false;
+        if (targetParts.classNo && cp.classNo && targetParts.classNo !== cp.classNo) return false;
+        if (targetParts.no && cp.no && !targetParts.grade && !cp.grade && !targetParts.classNo && !cp.classNo) {
+          // 같은 반 명렬 추정 시 번호가 다르면 동명이인 방지
+          if (targetParts.no !== cp.no) return false;
+        }
+        return true;
+      };
+
+      const clip = (s, lim) => {
+        const t = String(s || '').replace(/\s+/g, ' ').trim();
+        if (!t) return '';
+        return t.length > lim ? `${t.slice(0, lim)}…` : t;
+      };
+
+      const datasets = (persisted && persisted.datasets) || {};
+      const areaMetaList = [
+        { prefix: 'creative_career', priority: 1, label: '진로희망·진로활동' },
+        { prefix: 'creative_auto', priority: 2, label: '자율·자치활동' },
+        { prefix: 'creative_club', priority: 3, label: '동아리활동' },
+        { prefix: 'setuk', priority: 4, label: '교과 세특' },
+        { prefix: 'behavior', priority: 5, label: '행동특성·종합의견' },
+        { prefix: 'attendance', priority: 6, label: '출결 특기사항' },
+        { prefix: 'creativeNuga_career', priority: 7, label: '진로 누가기록' },
+        { prefix: 'creativeNuga_auto', priority: 8, label: '자율·자치 누가기록' },
+        { prefix: 'creativeNuga_club', priority: 9, label: '동아리 누가기록' },
+        { prefix: 'behaviorNuga', priority: 10, label: '행동특성 누가기록' },
+      ];
+
+      // 다중 부서/반 분리 키(::)가 있으면 구버전 단일 키 중복 제외
+      const scopedBases = new Set();
+      for (const k of Object.keys(datasets)) {
+        if (k.includes('::') && Array.isArray(datasets[k]) && datasets[k].length > 0) {
+          scopedBases.add(k.slice(0, k.indexOf('::')));
+        }
+      }
+
+      const collected = [];
+      for (const [dsKey, arr] of Object.entries(datasets)) {
+        if (!Array.isArray(arr) || arr.length === 0) continue;
+        if (excludeDatasetKey && dsKey === excludeDatasetKey) continue;
+        if (!dsKey.includes('::') && scopedBases.has(dsKey)) continue;
+
+        const baseKey = dsKey.includes('::') ? dsKey.slice(0, dsKey.indexOf('::')) : dsKey;
+        const groupSuffix = dsKey.includes('::') ? dsKey.slice(dsKey.indexOf('::') + 2).trim() : '';
+        const meta = areaMetaList.find((m) => m.prefix === baseKey);
+        if (!meta) continue;
+
+        const matchedRow = arr.find(isSameStudent);
+        if (!matchedRow) continue;
+        const kw = clip(matchedRow.keywords, Math.round(maxPerItem * 0.6));
+        const txt = clip(matchedRow.text, maxPerItem);
+        if (!kw && !txt) continue;
+
+        const parts = [];
+        if (txt) parts.push(txt);
+        if (kw && (!txt || !txt.includes(kw.slice(0, 14)))) parts.push(`[메모] ${kw}`);
+        const areaName = groupSuffix ? `${meta.label}(${groupSuffix})` : meta.label;
+        collected.push({ priority: meta.priority, label: areaName, content: parts.join(' / ') });
+      }
+
+      // 일자별 누가기록 아카이브(nugaArchive)도 함께 수집
+      const archive = (persisted && persisted.nugaArchive) || {};
+      const archiveMeta = [
+        { key: 'creative:career', priority: 11, label: '진로 누적관찰' },
+        { key: 'creative:auto', priority: 12, label: '자율·자치 누적관찰' },
+        { key: 'creative:club', priority: 13, label: '동아리 누적관찰' },
+        { key: 'behavior', priority: 14, label: '행동특성 누적관찰' },
+      ];
+      for (const am of archiveMeta) {
+        const logs = Array.isArray(archive[am.key]) ? archive[am.key] : [];
+        const matchedLogs = logs.filter((lg) => {
+          if (!lg || !String(lg.text || '').trim()) return false;
+          if (String(lg.name || '').trim() !== targetName) return false;
+          if (targetParts.no && lg.no && String(lg.no).trim() !== targetParts.no) return false;
+          return true;
+        });
+        if (matchedLogs.length === 0) continue;
+        const merged = matchedLogs
+          .slice(-4)
+          .map((lg) => `${lg.date ? `(${lg.date}) ` : ''}${String(lg.text || '').trim()}`)
+          .join(' / ');
+        const clipped = clip(merged, maxPerItem);
+        if (clipped) {
+          collected.push({ priority: am.priority, label: am.label, content: clipped });
+        }
+      }
+
+      collected.sort((a, b) => a.priority - b.priority);
+      return collected;
+    };
+
+    const getHolisticWeavingGuide = (targetBaseMode) => {
+      if (targetBaseMode === 'behavior' || targetBaseMode === 'behaviorNuga') {
+        return '[전 영역 활동 융합 작성 전략 — 행동특성 및 종합의견]\n'
+          + '- 아래 제공된 학생의 진로희망·진로활동, 자율·자치활동, 동아리활동, 교과 세특, 출결, 누가기록을 입체적으로 종합하여 학생의 핵심 인성·학습태도·협업·리더십·자기주도성·성장 가능성을 하나의 일관된 서사로 녹여내세요.\n'
+          + '- 타 영역의 문장을 그대로 복사해 나열하지 말고, 여러 활동에서 공통으로 드러나는 학생만의 강점·태도 변화·공동체 기여로 승화하여 작성하세요.';
+      }
+      if (targetBaseMode === 'setuk') {
+        return '[전 영역 활동 융합 작성 전략 — 과목별 세특]\n'
+          + '- 해당 교과 수업의 성취기준·탐구 과정·학업 역량을 중심축으로 서술하되, 학생의 진로희망·동아리·자율활동에서 드러난 관심사와 강점이 교과 심화 탐구로 자연스럽게 확장·연계되도록 녹여내세요.\n'
+          + '- 타 영역 활동 자체를 그대로 옮겨 적지 말고(영역 간 중복 금지), 교과 학습 맥락 안에서 진로·탐구 연계성이 빛나도록 재해석해 주세요.';
+      }
+      if (targetBaseMode === 'creative_career') {
+        return '[전 영역 활동 융합 작성 전략 — 진로활동]\n'
+          + '- 학생의 진로희망과 진로 탐색 과정을 중심으로 서술하되, 자율·자치·동아리·교과 세특에서 쌓아 온 탐구 역량과 태도가 진로 구체화·자기 이해·진로 설계로 이어지는 성장 서사를 보여주세요.\n'
+          + '- 타 영역 문장을 그대로 중복 기재하지 말고, 진로 탐색의 동기와 확장 관점으로 유기적으로 연결하세요.';
+      }
+      if (targetBaseMode === 'creative_auto' || targetBaseMode === 'creative_club') {
+        return '[전 영역 활동 융합 작성 전략 — 창의적 체험활동]\n'
+          + '- 본 영역 활동의 구체적 역할·참여 과정·배우고 느낀 점을 중심으로 서술하되, 학생의 진로희망 및 타 창체·교과 활동과 맞물리는 일관된 관심사와 공동체 성장 스토리가 드러나게 버무려 주세요.\n'
+          + '- 타 영역 문장과 겹치지 않도록 본 영역만의 고유한 경험과 변화에 초점을 맞춰 표현을 차별화하세요.';
+      }
+      return '[전 영역 활동 융합 작성 전략]\n'
+        + '- 제공된 타 영역 활동(진로희망·자율자치·동아리·세특·행특)을 참고하여 학생의 일관된 강점과 성장 맥락이 자연스럽게 연결되도록 작성하되, 타 영역 문장을 그대로 복사하지 마세요.';
+    };
 
     const getPromptTargetAreaLabel = () => {
       if (promptAuditTarget) {
@@ -2160,8 +2377,11 @@
       const targetMinChars = Math.max(60, Math.floor(approxChars * 0.78));
       const targetMaxChars = Math.max(80, Math.floor(approxChars * 0.92));
       const areaLabel = getPromptTargetAreaLabel();
+      const targetDsKey = getPromptTargetDatasetKey();
+      const targetBaseMode = getPromptTargetBaseMode();
       const isEditTask = promptStudioTask !== 'generate';
       const includeExisting = isEditTask || pmState.includeExisting;
+      const includeAllActivities = pmState.includeAllActivities !== false && targetBaseMode !== 'attendance';
       const customNote = String(customNoteArg || '').trim();
 
       const commonRules = [
@@ -2170,15 +2390,18 @@
         `[4세대 나이스 용량 제한] 최대 ${maxB.toLocaleString('ko-KR')} Byte (한글 3B / 영문·공백 1B / 줄바꿈 2B 기준, 한글 약 ${approxChars}자 이내 — 절대 초과 금지!)`,
         '',
         '[교육부 학교생활기록부 기재요령 필수 준수사항]',
-        '1. 기재 금지 항목 절대 미포함: 특정 대학명, 공인어학시험(TOEIC/TOEFL/TEPS 등), 교외 대회·수상, 논문·특허·도서 출간, 모의고사·수능 등급/점수, 특정 기업·상호·브랜드명, 사교육(학원·과외·인강), 부모·친인척의 직업 및 사회·경제적 지위 암시 표현.',
+        '1. 기재 금지 항목 절대 미포함: 특정 대학·과기원·교대·사관학교명, 공인어학·인증시험(TOEIC/TOEFL/SAT/한능검/컴활 등), 교외 대회·수상·캠프·장학금·어학연수·모의유엔, 소논문(R&E)·논문·특허·도서 출간, 모의고사·수능 등급/점수, 방과후학교·자율동아리 활동, 특정 기업·플랫폼·AI·사설교재 상호명, 사교육(학원·과외·인강), 부모·친인척의 직업 및 사회·경제적 지위, 질병·장애·가정환경 민감정보, 학교폭력 조치 임의 서술, URL·이메일·외부 강사 실명.',
         '2. 학생 실명 기재 금지: 본문에 학생 이름을 직접 적지 말고 주어를 생략하여 서술.',
-        activeMode === 'attendance'
-          ? '3. 출결 특기사항 기준에 맞춰 간결하고 객관적으로 기재.'
-          : '3. 문체: 객관적 관찰 사실과 구체적 활동·성장 변화 중심으로 서술하며, 모든 문장은 명사형 종결어미(~함., ~임., ~보임., ~드러남., ~돋보임.)로 끝맺고 문장 끝에 마침표(.)를 붙임. 느낌표(!), 물음표(?), 말줄임표(..), 추측성 표현(~인 듯함) 사용 금지.',
+        targetBaseMode === 'attendance'
+          ? '3. 출결 특기사항 기준에 맞춰 간결하고 객관적으로 기재하며, 단기 질병결석의 구체적 병명·진료과는 기재하지 않음.'
+          : '3. 문체 및 서술 원칙: 구체적 활동 동기 → 과정·역할 → 배움·성장 변화 중심으로 서술하며, 단점이나 보완점은 단정·낙인 표현 대신 변화 가능성과 개선 노력을 함께 기술. 모든 문장은 명사형 종결어미(~함., ~임., ~보임., ~드러남., ~돋보임.)로 끝맺고 마침표(.)를 붙임. 느낌표(!), 물음표(?), 말줄임표(..), 은어·줄임말, 추측성 표현(~인 듯함) 사용 금지.',
         '4. 맞춤법과 띄어쓰기를 정확하게 지키고, 한 문단(줄바꿈 없이)으로 자연스럽게 연결.',
       ];
+      if (includeAllActivities) {
+        commonRules.push('', getHolisticWeavingGuide(targetBaseMode));
+      }
       if (customNote) {
-        commonRules.push(`5. 교사 추가 지시사항: ${customNote}`);
+        commonRules.push('', `[교사 추가 지시사항]\n- ${customNote}`);
       }
 
       if (promptStudioMode === 'single' || promptAuditTarget) {
@@ -2195,18 +2418,27 @@
         const idTitle = formatStudentNoTitle(st) || `${st.no || selectedIdx + 1}번`;
         const curText = String(st.text || '').trim();
         const curBytes = calcNeisBytes(curText);
+        const crossActivities = includeAllActivities
+          ? collectStudentCrossActivities(st, { excludeDatasetKey: targetDsKey, maxPerItem: 380 })
+          : [];
         const dataLines = [
           '',
           `[학생 참고 자료 — ${idTitle} / 성명: ${st.name || '미입력'} (※ 성명은 본문에 기재 금지)]`,
         ];
         if (!isEditTask || (st.keywords || '').trim()) {
-          dataLines.push(`- 관찰 키워드·활동 메모: ${(st.keywords || '').trim() || '(미입력)'}`);
+          dataLines.push(`- 현재 영역 관찰 키워드·활동 메모: ${(st.keywords || '').trim() || '(미입력)'}`);
         }
         if (issueHint) {
           dataLines.push(`- 자동 점검에서 탐지된 의심 항목: ${issueHint}`);
         }
         if (includeExisting && curText) {
           dataLines.push(`- 기존 작성 본문 (현재 ${curBytes.toLocaleString('ko-KR')} / ${maxB.toLocaleString('ko-KR')} Byte):\n  ${curText}`);
+        }
+        if (crossActivities.length > 0) {
+          dataLines.push('', '[학생의 타 영역 연계 활동 기록 (진로희망·자율자치·동아리·세특·행특·누가 — 유기적으로 버무려 반영, 문장 직복붙 금지)]');
+          crossActivities.forEach((act) => {
+            dataLines.push(`- ${act.label}: ${act.content}`);
+          });
         }
         dataLines.push(
           '',
@@ -2221,9 +2453,12 @@
       if (indices.length === 0) return '명렬에 학생이 없습니다. 먼저 [📥 나이스 명렬] 또는 [📋 엑셀 복붙]으로 학생을 불러와 주세요.';
       const useGradeClassTag = hasGradeClassInfo(indices.map((i) => rows[i]));
       const tagFormatHint = useGradeClassTag ? '[학년-반-번호|성명]' : '[번호|성명]';
+      const batchPerItemLimit = indices.length >= 20 ? 130 : (indices.length >= 10 ? 180 : 240);
       const lines = [
         ...commonRules,
-        '6. 개별화 원칙: 학생마다 문장 구조, 첫 문장 시작 패턴, 핵심 어휘가 중복되지 않도록 각 학생의 관찰 자료에 맞춰 개성 있게 작성.',
+        '',
+        '[개별화 원칙]',
+        '- 학생마다 문장 구조, 첫 문장 시작 패턴, 핵심 어휘가 중복되지 않도록 각 학생의 관찰 자료와 타 영역 활동(진로희망·자율·동아리·세특 등)에 맞춰 개성 있게 작성.',
         '',
         '[출력 형식 — 아래 구분 태그를 반드시 정확히 지켜 주세요 (자동 매칭 반영용)]',
         tagFormatHint,
@@ -2239,12 +2474,20 @@
         const nmStr = String(st.name || `학생${noStr}`).trim();
         const kw = (st.keywords || '').trim();
         const curText = (st.text || '').trim();
+        const crossActivities = includeAllActivities
+          ? collectStudentCrossActivities(st, { excludeDatasetKey: targetDsKey, maxPerItem: batchPerItemLimit })
+          : [];
         lines.push(`\n[${noStr}|${nmStr}]`);
-        if (kw) lines.push(`- 관찰 키워드: ${kw}`);
+        if (kw) lines.push(`- 현재 영역 관찰 키워드: ${kw}`);
         if (includeExisting && curText) {
           lines.push(`- 기존 본문(${calcNeisBytes(curText)}B): ${curText}`);
         }
-        if (!kw && !(includeExisting && curText)) {
+        if (crossActivities.length > 0) {
+          crossActivities.forEach((act) => {
+            lines.push(`- [연계·${act.label}] ${act.content}`);
+          });
+        }
+        if (!kw && !(includeExisting && curText) && crossActivities.length === 0) {
           lines.push('- 관찰 키워드: (미입력 — 교과/학급 기본 성실 참여 중심으로 자연스럽게 작성)');
         }
       });
@@ -2584,6 +2827,26 @@
         const taskBtns = [['generate', '✨ 새로 작성'], ['trim', '✂ 바이트 축약'], ['polish', '🛡 금지어 순화'], ['proofread', '🔍 정밀 교정']].map(([id, label]) => (
           `<button type="button" data-ptask="${id}" class="${promptStudioTask === id ? 'active' : ''}">${label}</button>`
         )).join('');
+        const targetDsKey = getPromptTargetDatasetKey();
+        const crossCount = (() => {
+          if (promptStudioMode === 'single' || isAudit) {
+            const st = isAudit
+              ? (((persisted.datasets && persisted.datasets[promptAuditTarget.modeId]) || [])[promptAuditTarget.rowIdx] || promptAuditTarget)
+              : getRows()[selectedIdx];
+            return collectStudentCrossActivities(st, { excludeDatasetKey: targetDsKey, maxPerItem: 100 }).length;
+          }
+          const rows = getRows();
+          let linkedStudents = 0;
+          getPromptBatchTargetIndices().forEach((idx) => {
+            if (collectStudentCrossActivities(rows[idx], { excludeDatasetKey: targetDsKey, maxPerItem: 80 }).length > 0) {
+              linkedStudents++;
+            }
+          });
+          return linkedStudents;
+        })();
+        const crossLabelSuffix = crossCount > 0
+          ? (promptStudioMode === 'single' || isAudit ? ` (${crossCount}개 영역 연동됨)` : ` (${crossCount}명 연동됨)`)
+          : '';
         container.innerHTML = `
           <div class="gai-ctrl-row">
             <div class="gai-seg" id="gaiSegMode">${modeBtns}</div>
@@ -2591,6 +2854,7 @@
           </div>
           <div class="gai-ctrl-row">
             <span class="gai-pill" id="gaiScopePill">${escHtml(getPromptScopeText())}</span>
+            <label title="학생의 진로희망·자율자치·동아리·세특·행특·누가기록을 자동으로 모아 유기적으로 버무려 프롬프트를 생성합니다"><input type="checkbox" id="gaiChkAllActivities"${pmState.includeAllActivities ? ' checked' : ''} /> 🔗 전 영역 활동 통합 반영${escHtml(crossLabelSuffix)}</label>
             <label><input type="checkbox" id="gaiChkExisting"${pmState.includeExisting ? ' checked' : ''} /> 기존 본문 참고</label>
             <label id="gaiChkOnlyEmptyWrap" style="${promptStudioMode === 'batch' && !isAudit ? '' : 'display:none;'}"><input type="checkbox" id="gaiChkOnlyEmpty"${pmState.onlyEmpty ? ' checked' : ''} /> 빈 칸인 학생만 채우기</label>
           </div>`;
@@ -2606,6 +2870,11 @@
           draw();
           refreshDock();
         }));
+        container.querySelector('#gaiChkAllActivities').addEventListener('change', (ev) => {
+          pmState.includeAllActivities = ev.target.checked;
+          draw();
+          refreshDock();
+        });
         container.querySelector('#gaiChkExisting').addEventListener('change', (ev) => {
           pmState.includeExisting = ev.target.checked;
           refreshDock();

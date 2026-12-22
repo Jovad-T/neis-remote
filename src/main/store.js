@@ -461,6 +461,7 @@ class ConfigStore {
     const next = { ...cur };
     if (p.activeMode !== undefined) next.activeMode = p.activeMode;
     if (p.creativeSubArea !== undefined) next.creativeSubArea = p.creativeSubArea;
+    if (p.behaviorMaxBytes !== undefined) next.behaviorMaxBytes = Number(p.behaviorMaxBytes) === 1500 ? 1500 : 900;
     if (p.subjectName !== undefined) next.subjectName = String(p.subjectName || '');
     if (p.fillStrategy !== undefined) next.fillStrategy = p.fillStrategy;
     if (p.useNugaForAi !== undefined) next.useNugaForAi = Boolean(p.useNugaForAi);
