@@ -674,12 +674,13 @@ body[data-theme="dark"] .power-login-pill {
   opacity: 0.7;
 }
 
-/* 중앙 커스텀 버튼 스트립 — 1줄에 깔끔하게 정렬 */
+/* 중앙 커스텀 버튼 스트립 — 창 너비에 맞춰 자동 크기 조절 */
 .toolbar-buttons {
   flex: 1;
+  min-width: 0;
   display: flex;
   align-items: center;
-  gap: 3.5px;
+  gap: calc(3.5px * var(--pill-scale, 1));
   overflow-x: auto;
   overflow-y: hidden;
   padding: 4px 2px;
@@ -719,7 +720,7 @@ body[data-toolbar-layout="two-row"] .remote-pill {
   border: none;
   opacity: 0.72;
   flex-shrink: 0;
-  margin: 0 4px;
+  margin: 0 calc(4px * var(--pill-scale, 1));
 }
 
 body[data-theme="modern"] .group-dot,
@@ -733,12 +734,12 @@ body[data-theme="slim"] .group-dot {
 .remote-pill {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: var(--btn-pad-y) var(--btn-pad-x);
+  gap: calc(4px * var(--pill-scale, 1));
+  padding: calc(var(--btn-pad-y) * var(--pill-scale, 1)) calc(var(--btn-pad-x) * var(--pill-scale, 1));
   border-radius: var(--btn-radius);
   border: var(--btn-border-width) solid var(--btn-border-color);
   box-shadow: var(--btn-shadow);
-  font-size: var(--btn-font-size);
+  font-size: calc(var(--btn-font-size) * var(--pill-scale, 1));
   font-weight: 700;
   letter-spacing: -0.015em;
   line-height: 1.25;

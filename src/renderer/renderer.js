@@ -222,6 +222,44 @@ function renderToolbar() {
   // 미니/큰화면 토글 버튼 표시
   $('btnToggleMini').title = state.windowMode === 'mini' ? '큰 화면으로 펼치기' : '상단 미니 바로 전환';
   $('btnWinMax').textContent = state.isMaximized ? '❐' : '□';
+
+  // 창 너비에 맞춰 상단 리모컨 버튼 크기 자동 조절 (홈 버튼 옆 잘림 방지)
+  requestAnimationFrame(fitToolbarButtons);
+}
+
+function fitToolbarButtons() {
+  const container = $('toolbarButtons');
+  if (!container) return;
+  const cfg = state.config || {};
+  if (cfg.toolbarLayout === 'two-row' || state.windowMode === 'fold') {
+    container.style.setProperty('--pill-scale', '1');
+    return;
+  }
+  const availW = container.clientWidth;
+  if (availW <= 40) return;
+
+  // 1) 기준 배율(1)에서 자연 전체 너비 측정
+  container.style.setProperty('--pill-scale', '1');
+  const naturalW = container.scrollWidth;
+  if (naturalW <= 0) return;
+
+  let scale = 1;
+  if (naturalW > availW) {
+    // 좁은 창: 잘리지 않도록 비례 축소 (최소 0.64배)
+    scale = Math.max(0.64, Math.min(1, (availW - 4) / naturalW));
+  } else if (naturalW < availW * 0.90) {
+    // 넓은 창: 여유 공간에 맞춰 보기 좋게 확대 (최대 1.12배)
+    scale = Math.min(1.12, (availW - 6) / naturalW);
+  }
+
+  container.style.setProperty('--pill-scale', scale.toFixed(3));
+
+  // 서브픽셀 반올림으로 1~2px 넘칠 경우 미세 보정해 끝까지 딱 맞춤
+  let guard = 0;
+  while (container.scrollWidth > availW && scale > 0.64 && guard++ < 6) {
+    scale = Math.max(0.64, scale - 0.02);
+    container.style.setProperty('--pill-scale', scale.toFixed(3));
+  }
 }
 
 function renderUpdatePill() {
@@ -1345,9 +1383,13 @@ async function init() {
 
   bindEvents();
   if (typeof ResizeObserver !== 'undefined') {
-    const ro = new ResizeObserver(() => reportToolbarMetrics());
+    const ro = new ResizeObserver(() => {
+      reportToolbarMetrics();
+      fitToolbarButtons();
+    });
     ro.observe($('toolbar'));
   }
+  window.addEventListener('resize', () => requestAnimationFrame(fitToolbarButtons));
   renderAll();
 
   neisRemote.onStateUpdate((next) => {

@@ -925,8 +925,10 @@ function saveCurrentModeBounds() {
   const cfg = store.getAll();
   const wb = Object.assign({}, cfg.windowBounds);
   if (windowMode === 'expanded') {
+    if (b.width < 600 || b.height < 400) return;
     wb.expanded = { x: b.x, y: b.y, width: b.width, height: b.height };
   } else if (windowMode === 'mini') {
+    if (b.width < 420) return;
     wb.mini = { x: b.x, y: b.y, width: b.width };
   } else if (windowMode === 'fold') {
     wb.fold = { x: b.x, y: b.y };
@@ -949,28 +951,38 @@ function applyWindowMode(nextMode) {
   const primary = screen.getPrimaryDisplay().workArea;
 
   if (nextMode === 'expanded') {
-    mainWindow.setMinimumSize(820, 520);
-    mainWindow.setMaximumSize(10000, 10000);
+    // 접기 모드(220×34 잠금)에서 펼칠 때 Win32 제약 충돌 방지를 위해 resizable·maxSize를 먼저 해제!
     mainWindow.setResizable(true);
+    mainWindow.setMaximumSize(10000, 10000);
+    mainWindow.setMinimumSize(820, 520);
     mainWindow.setAlwaysOnTop(false);
 
     const saved = (cfg.windowBounds && cfg.windowBounds.expanded) || {};
-    const width = Math.min(saved.width || 1320, primary.width);
-    const height = Math.min(saved.height || 860, primary.height);
-    const x = typeof saved.x === 'number' ? saved.x : Math.round(primary.x + (primary.width - width) / 2);
-    const y = typeof saved.y === 'number' ? saved.y : Math.round(primary.y + (primary.height - height) / 2);
+    const width = Math.max(820, Math.min(saved.width || 1320, primary.width));
+    const height = Math.max(520, Math.min(saved.height || 860, primary.height));
+    const x = typeof saved.x === 'number'
+      ? Math.max(primary.x, Math.min(saved.x, primary.x + primary.width - width))
+      : Math.round(primary.x + (primary.width - width) / 2);
+    const y = typeof saved.y === 'number'
+      ? Math.max(primary.y, Math.min(saved.y, primary.y + primary.height - height))
+      : Math.round(primary.y + (primary.height - height) / 2);
     mainWindow.setBounds({ x, y, width, height }, false);
   } else if (nextMode === 'mini') {
     if (mainWindow.isMaximized()) mainWindow.unmaximize();
     const h = getToolbarHeight() + getPowerBarHeight();
     const saved = (cfg.windowBounds && cfg.windowBounds.mini) || {};
-    const width = Math.min(saved.width || 1200, primary.width - 24);
-    const x = typeof saved.x === 'number' ? saved.x : Math.round(primary.x + (primary.width - width) / 2);
-    const y = typeof saved.y === 'number' ? saved.y : primary.y + 8;
+    const width = Math.max(600, Math.min(saved.width || 1200, primary.width - 24));
+    const x = typeof saved.x === 'number'
+      ? Math.max(primary.x, Math.min(saved.x, primary.x + primary.width - width))
+      : Math.round(primary.x + (primary.width - width) / 2);
+    const y = typeof saved.y === 'number'
+      ? Math.max(primary.y, Math.min(saved.y, primary.y + primary.height - h))
+      : primary.y + 8;
 
+    mainWindow.setResizable(true);
+    mainWindow.setMaximumSize(10000, 10000);
     mainWindow.setMinimumSize(460, h);
     mainWindow.setMaximumSize(primary.width, h);
-    mainWindow.setResizable(true);
     mainWindow.setBounds({ x, y, width, height: h }, false);
     mainWindow.setAlwaysOnTop(Boolean(cfg.alwaysOnTop), 'screen-saver');
   } else if (nextMode === 'fold') {
@@ -982,10 +994,11 @@ function applyWindowMode(nextMode) {
     const x = typeof saved.x === 'number' ? saved.x : Math.round(primary.x + (primary.width - w) / 2);
     const y = typeof saved.y === 'number' ? saved.y : primary.y + 4;
 
+    mainWindow.setResizable(true);
     mainWindow.setMinimumSize(w, h);
     mainWindow.setMaximumSize(w, h);
-    mainWindow.setResizable(false);
     mainWindow.setBounds({ x, y, width: w, height: h }, false);
+    mainWindow.setResizable(false);
     mainWindow.setAlwaysOnTop(Boolean(cfg.alwaysOnTop), 'screen-saver');
   }
 
