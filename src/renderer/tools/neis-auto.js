@@ -2334,7 +2334,25 @@
     let promptStudioMode = 'single'; // 'single' | 'batch'
     let promptStudioTask = 'generate'; // 'generate' | 'trim' | 'polish' | 'proofread'
     let promptAuditTarget = null; // 생기부 점검기에서 열었을 때 대상 auditItem
-    const pmState = { includeExisting: false, onlyEmpty: false, includeAllActivities: true };
+    const pmState = { includeExisting: false, onlyEmpty: false, includeAllActivities: true, onlyAuditIssues: false };
+
+    const getPromptTargetRows = () => {
+      if (promptAuditTarget && promptAuditTarget.modeId) {
+        return (persisted.datasets && persisted.datasets[promptAuditTarget.modeId]) || [];
+      }
+      return getRows();
+    };
+
+    const getAuditIssueMapForMode = (modeId) => {
+      const map = new Map();
+      if (!modeId || !auditReport || !Array.isArray(auditReport.items)) return map;
+      auditReport.items.forEach((it) => {
+        if (it && it.modeId === modeId && typeof it.rowIdx === 'number') {
+          map.set(it.rowIdx, it);
+        }
+      });
+      return map;
+    };
 
     const getPromptTargetDatasetKey = () => {
       if (promptAuditTarget && promptAuditTarget.modeId) return promptAuditTarget.modeId;
@@ -2499,7 +2517,22 @@
     const getPromptTargetMaxBytes = () => (promptAuditTarget && promptAuditTarget.maxBytes) || getMaxBytes();
 
     const getPromptBatchTargetIndices = () => {
-      const rows = getRows();
+      const rows = getPromptTargetRows();
+      if (promptAuditTarget && promptAuditTarget.modeId) {
+        const issueMap = getAuditIssueMapForMode(promptAuditTarget.modeId);
+        let idxs = rows.map((_, i) => i);
+        if (pmState.onlyAuditIssues) {
+          const flagged = idxs.filter((i) => {
+            const it = issueMap.get(i);
+            return it && ((it.errorCount || 0) > 0 || (it.warnCount || 0) > 0);
+          });
+          if (flagged.length > 0) idxs = flagged;
+        } else if (promptStudioTask !== 'generate') {
+          const nonEmpty = idxs.filter((i) => rows[i] && String(rows[i].text || '').trim());
+          if (nonEmpty.length > 0) idxs = nonEmpty;
+        }
+        return idxs;
+      }
       if (checkedSet.size > 0) return Array.from(checkedSet).sort((a, b) => a - b).filter((i) => rows[i]);
       return rows.map((_, i) => i);
     };
@@ -2518,7 +2551,7 @@
     };
 
     const buildExternalAiPrompt = (customNoteArg = '') => {
-      const rows = getRows();
+      const rows = getPromptTargetRows();
       const maxB = getPromptTargetMaxBytes();
       const approxChars = Math.floor(maxB / 3);
       const targetMinChars = Math.max(60, Math.floor(approxChars * 0.78));
@@ -2551,7 +2584,7 @@
         commonRules.push('', `[교사 추가 지시사항]\n- ${customNote}`);
       }
 
-      if (promptStudioMode === 'single' || promptAuditTarget) {
+      if (promptStudioMode === 'single') {
         let st = null;
         let issueHint = '';
         if (promptAuditTarget) {
@@ -2615,17 +2648,25 @@
         '',
         `[학생별 자료 — 총 ${indices.length}명]`,
       ];
+      const batchIssueMap = promptAuditTarget && promptAuditTarget.modeId
+        ? getAuditIssueMapForMode(promptAuditTarget.modeId)
+        : new Map();
       indices.forEach((idx) => {
         const st = rows[idx];
         const noStr = formatStudentNo(st) || String(st.no || idx + 1).trim();
         const nmStr = String(st.name || `학생${noStr}`).trim();
         const kw = (st.keywords || '').trim();
         const curText = (st.text || '').trim();
+        const auditIt = batchIssueMap.get(idx);
+        const issueHint = auditIt && Array.isArray(auditIt.issues) && auditIt.issues.length > 0
+          ? auditIt.issues.map((x) => `${x.category}${x.match ? `(${x.match})` : ''}`).join(', ')
+          : '';
         const crossActivities = includeAllActivities
           ? collectStudentCrossActivities(st, { excludeDatasetKey: targetDsKey, maxPerItem: batchPerItemLimit })
           : [];
         lines.push(`\n[${noStr}|${nmStr}]`);
         if (kw) lines.push(`- 현재 영역 관찰 키워드: ${kw}`);
+        if (issueHint) lines.push(`- 자동 점검 탐지 항목: ${issueHint}`);
         if (includeExisting && curText) {
           lines.push(`- 기존 본문(${calcNeisBytes(curText)}B): ${curText}`);
         }
@@ -2874,7 +2915,13 @@
     let promptDock = null;
 
     const getPromptScopeText = () => {
-      if (promptAuditTarget) return `점검 교정: [${promptAuditTarget.modeName}] ${formatStudentLabel(promptAuditTarget)}`;
+      if (promptAuditTarget && promptStudioMode === 'single') {
+        return `점검 교정: [${promptAuditTarget.modeName}] ${formatStudentLabel(promptAuditTarget)}`;
+      }
+      if (promptAuditTarget && promptStudioMode === 'batch') {
+        const targets = getPromptBatchTargetIndices();
+        return `점검 일괄: [${promptAuditTarget.modeName}] ${targets.length}명`;
+      }
       if (promptStudioMode === 'single') {
         const st = getRows()[selectedIdx];
         return st ? `대상: ${formatStudentLabel(st)} (1명)` : '대상: 선택된 학생 없음';
@@ -2885,7 +2932,7 @@
 
     const getPromptResultInfo = (raw) => {
       const maxB = getPromptTargetMaxBytes();
-      if (promptStudioMode === 'single' || promptAuditTarget) {
+      if (promptStudioMode === 'single') {
         const cleanTxt = cleanSingleAiResult(raw);
         const bytes = calcNeisBytes(cleanTxt);
         if (bytes > maxB) {
@@ -2893,7 +2940,7 @@
         }
         return { level: 'ok', text: `적용 가능 · ${bytes.toLocaleString('ko-KR')} / ${maxB.toLocaleString('ko-KR')}B` };
       }
-      const matched = parseExternalAiBatchOutput(raw, getRows());
+      const matched = parseExternalAiBatchOutput(raw, getPromptTargetRows());
       const targetCnt = getPromptBatchTargetIndices().length;
       if (matched.length === 0) {
         return { level: 'warn', text: '매칭 0명 ([학년-반-번호|성명] 또는 [번호|성명] 확인)' };
@@ -2905,7 +2952,7 @@
     };
 
     const applyPromptResult = (raw) => {
-      if (promptAuditTarget) {
+      if (promptAuditTarget && promptStudioMode === 'single') {
         const arr = (persisted.datasets && persisted.datasets[promptAuditTarget.modeId]) || [];
         const st = arr[promptAuditTarget.rowIdx];
         const cleanTxt = cleanSingleAiResult(raw);
@@ -2920,7 +2967,7 @@
         showToast(`'${st.name || '학생'}' 본문에 외부 AI 교정 결과를 적용했습니다!`, 'success');
         return true;
       }
-      const rows = getRows();
+      const rows = getPromptTargetRows();
       if (promptStudioMode === 'single') {
         const st = rows[selectedIdx];
         if (!st) return false;
@@ -2946,13 +2993,23 @@
       matched.forEach((m) => {
         const st = rows[m.rowIdx];
         if (!st) return;
-        if (pmState.onlyEmpty && (st.text || '').trim()) {
+        if (!promptAuditTarget && pmState.onlyEmpty && (st.text || '').trim()) {
           skipped++;
           return;
         }
         st.text = m.text;
         applied++;
       });
+      if (promptAuditTarget && promptAuditTarget.modeId) {
+        const curSel = getSelectedAuditItem();
+        if (curSel && curSel.modeId === promptAuditTarget.modeId && rows[curSel.rowIdx]) {
+          $('adEditText').value = rows[curSel.rowIdx].text || '';
+        }
+        scheduleSave(promptAuditTarget.modeId);
+        runFullAudit({ preserveKey: true }).catch(() => {});
+        showToast(`✅ [${promptAuditTarget.modeName}] ${applied}명의 학생 본문에 일괄 교정 결과를 적용했습니다!`, 'success');
+        return true;
+      }
       scheduleSave();
       renderRosterTable();
       renderDetailPanel();
@@ -2968,31 +3025,35 @@
     const renderPromptControls = (container, refreshDock) => {
       const draw = () => {
         const isAudit = Boolean(promptAuditTarget);
+        const targetRows = getPromptTargetRows();
+        const flaggedAuditCount = isAudit
+          ? Array.from(getAuditIssueMapForMode(promptAuditTarget.modeId).values())
+            .filter((it) => (it.errorCount || 0) > 0 || (it.warnCount || 0) > 0).length
+          : 0;
         const modeBtns = [['single', '👤 개인'], ['batch', '👥 일괄']].map(([id, label]) => (
-          `<button type="button" data-pmode="${id}" class="${(isAudit ? 'single' : promptStudioMode) === id ? 'active' : ''}"${isAudit && id === 'batch' ? ' disabled' : ''}>${label}</button>`
+          `<button type="button" data-pmode="${id}" class="${promptStudioMode === id ? 'active' : ''}"${id === 'batch' && targetRows.length === 0 ? ' disabled' : ''}>${label}</button>`
         )).join('');
         const taskBtns = [['generate', '✨ 새로 작성'], ['trim', '✂ 바이트 축약'], ['polish', '🛡 금지어 순화'], ['proofread', '🔍 정밀 교정']].map(([id, label]) => (
           `<button type="button" data-ptask="${id}" class="${promptStudioTask === id ? 'active' : ''}">${label}</button>`
         )).join('');
         const targetDsKey = getPromptTargetDatasetKey();
         const crossCount = (() => {
-          if (promptStudioMode === 'single' || isAudit) {
+          if (promptStudioMode === 'single') {
             const st = isAudit
-              ? (((persisted.datasets && persisted.datasets[promptAuditTarget.modeId]) || [])[promptAuditTarget.rowIdx] || promptAuditTarget)
-              : getRows()[selectedIdx];
+              ? (targetRows[promptAuditTarget.rowIdx] || promptAuditTarget)
+              : targetRows[selectedIdx];
             return collectStudentCrossActivities(st, { excludeDatasetKey: targetDsKey, maxPerItem: 100 }).length;
           }
-          const rows = getRows();
           let linkedStudents = 0;
           getPromptBatchTargetIndices().forEach((idx) => {
-            if (collectStudentCrossActivities(rows[idx], { excludeDatasetKey: targetDsKey, maxPerItem: 80 }).length > 0) {
+            if (collectStudentCrossActivities(targetRows[idx], { excludeDatasetKey: targetDsKey, maxPerItem: 80 }).length > 0) {
               linkedStudents++;
             }
           });
           return linkedStudents;
         })();
         const crossLabelSuffix = crossCount > 0
-          ? (promptStudioMode === 'single' || isAudit ? ` (${crossCount}개 영역 연동됨)` : ` (${crossCount}명 연동됨)`)
+          ? (promptStudioMode === 'single' ? ` (${crossCount}개 영역 연동됨)` : ` (${crossCount}명 연동됨)`)
           : '';
         container.innerHTML = `
           <div class="gai-ctrl-row">
@@ -3004,9 +3065,9 @@
             <label title="학생의 진로희망·자율자치·동아리·세특·행특·누가기록을 자동으로 모아 유기적으로 버무려 프롬프트를 생성합니다"><input type="checkbox" id="gaiChkAllActivities"${pmState.includeAllActivities ? ' checked' : ''} /> 🔗 전 영역 활동 통합 반영${escHtml(crossLabelSuffix)}</label>
             <label><input type="checkbox" id="gaiChkExisting"${pmState.includeExisting ? ' checked' : ''} /> 기존 본문 참고</label>
             <label id="gaiChkOnlyEmptyWrap" style="${promptStudioMode === 'batch' && !isAudit ? '' : 'display:none;'}"><input type="checkbox" id="gaiChkOnlyEmpty"${pmState.onlyEmpty ? ' checked' : ''} /> 빈 칸인 학생만 채우기</label>
+            <label id="gaiChkOnlyAuditIssuesWrap" style="${promptStudioMode === 'batch' && isAudit && flaggedAuditCount > 0 ? '' : 'display:none;'}"><input type="checkbox" id="gaiChkOnlyAuditIssues"${pmState.onlyAuditIssues ? ' checked' : ''} /> 지적 항목 학생만 (${flaggedAuditCount}명)</label>
           </div>`;
         container.querySelectorAll('[data-pmode]').forEach((b) => b.addEventListener('click', () => {
-          if (promptAuditTarget) return;
           promptStudioMode = b.dataset.pmode === 'batch' ? 'batch' : 'single';
           draw();
           refreshDock();
@@ -3029,6 +3090,14 @@
         container.querySelector('#gaiChkOnlyEmpty').addEventListener('change', (ev) => {
           pmState.onlyEmpty = ev.target.checked;
         });
+        const chkAuditOnly = container.querySelector('#gaiChkOnlyAuditIssues');
+        if (chkAuditOnly) {
+          chkAuditOnly.addEventListener('change', (ev) => {
+            pmState.onlyAuditIssues = ev.target.checked;
+            draw();
+            refreshDock();
+          });
+        }
       };
       draw();
       return draw;
@@ -3054,10 +3123,11 @@
         showToast('외부 AI 패널을 불러오지 못했습니다.', 'warn');
         return;
       }
-      promptStudioMode = promptAuditTarget ? 'single' : (mode === 'batch' ? 'batch' : 'single');
+      promptStudioMode = mode === 'batch' ? 'batch' : 'single';
       promptStudioTask = task || 'generate';
       pmState.includeExisting = promptStudioTask !== 'generate';
       pmState.onlyEmpty = false;
+      pmState.onlyAuditIssues = Boolean(promptAuditTarget && promptStudioTask !== 'generate');
 
       let redrawControls = () => {};
       promptDock = window.GyomuExternalAi.openDock({

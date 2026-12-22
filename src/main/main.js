@@ -189,18 +189,29 @@ if (!gotTheLock) {
 /**
  * 학교·나이스 리모컨 커스텀 앱/트레이 아이콘 로드 (src/assets/icon.png, icon.ico, icon-tray.png)
  */
-function createAppIcon(forTray = false) {
-  const assetsDir = path.join(__dirname, '..', 'assets');
-  const candidates = forTray
-    ? [path.join(assetsDir, 'icon-tray.png'), path.join(assetsDir, 'icon.png')]
-    : [path.join(assetsDir, 'icon.ico'), path.join(assetsDir, 'icon.png')];
+function resolveUnpackedAssetPath(relFile) {
+  const normalPath = path.join(__dirname, '..', 'assets', relFile);
+  const unpackedPath = normalPath.replace(/app\.asar([\\/])/i, 'app.asar.unpacked$1');
+  if (unpackedPath !== normalPath && fs.existsSync(unpackedPath)) return unpackedPath;
+  if (fs.existsSync(normalPath)) return normalPath;
+  return '';
+}
 
-  for (const filePath of candidates) {
+function createAppIcon(forTray = false) {
+  // Windows에서는 ASAR 내부 .ico를 BrowserWindow/Tray에 직접 넘기면 기본 Electron 아이콘으로 떨어질 수 있어
+  // unpacked 파일 경로와 PNG 버퍼 로드를 우선 사용
+  const names = forTray
+    ? ['icon-tray.png', 'icon.png', 'icon.ico']
+    : ['icon.png', 'icon.ico'];
+
+  for (const name of names) {
+    const filePath = resolveUnpackedAssetPath(name);
+    if (!filePath) continue;
     try {
-      if (fs.existsSync(filePath)) {
-        const img = nativeImage.createFromPath(filePath);
-        if (img && !img.isEmpty()) return img;
-      }
+      const img = name.endsWith('.png')
+        ? nativeImage.createFromBuffer(fs.readFileSync(filePath))
+        : nativeImage.createFromPath(filePath);
+      if (img && !img.isEmpty()) return img;
     } catch {
       // ignore and fall back
     }
@@ -1332,12 +1343,13 @@ function createMainWindow() {
   const cfg = store.getAll();
   const initialMode = cfg.officeCode ? (cfg.startMode || 'expanded') : 'expanded';
 
+  const appIcon = createAppIcon(false);
   mainWindow = new BrowserWindow({
     width: 1320,
     height: 860,
     frame: false,
     backgroundColor: '#f8fafc',
-    icon: createAppIcon(false),
+    icon: appIcon,
     show: !process.argv.includes('--smoke-test'),
     webPreferences: {
       preload: path.join(__dirname, '..', 'preload', 'preload.js'),
@@ -1346,6 +1358,11 @@ function createMainWindow() {
       backgroundThrottling: false,
     },
   });
+  try {
+    if (appIcon && !appIcon.isEmpty()) mainWindow.setIcon(appIcon);
+  } catch {
+    // ignore
+  }
 
   mainWindow.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
 

@@ -233,9 +233,14 @@
     if (res && res.ok) {
       insertedFor.add(provider);
       setStatus(`✅ 프롬프트가 ${site.label} 입력창에 들어갔습니다. Enter(전송)만 누르세요! 답변이 나오면 아래 [🤖 답변 가져오기]`, 'ok');
+    } else if (res && res.reason === 'login_required') {
+      insertedFor.delete(provider);
+      setStatus(`🔐 ${site.label} 로그인이 필요합니다. 한 번 로그인하면 다음부터는 자동 유지됩니다! 로그인 후 상단 [⤴ 프롬프트 넣기]를 눌러 주세요. (클립보드 복사됨)`, 'warn');
     } else if (res && res.reason === 'no_input') {
+      insertedFor.delete(provider);
       setStatus(`⚠ ${site.label} 입력창을 찾지 못했습니다. 로그인 후 [⤴ 프롬프트 넣기]를 눌러 주세요. (클립보드에도 복사됨 — Ctrl+V 가능)`, 'warn');
     } else {
+      insertedFor.delete(provider);
       setStatus('⚠ 자동 입력에 실패했습니다. 프롬프트가 클립보드에 복사되어 있으니 입력창에 Ctrl+V 해 주세요.', 'warn');
     }
   }
@@ -432,7 +437,7 @@
     const ctrl = q('#gaiControls');
     ctrl.innerHTML = '';
     if (typeof cfg.renderControls === 'function') {
-      cfg.renderControls(ctrl, { refresh: () => { refreshPrompt(); updateResultBadge(); }, container: ctrl });
+      cfg.renderControls(ctrl, { refresh: () => { refreshPrompt(); updateResultBadge(); syncRect(); }, container: ctrl });
     }
     refreshPrompt();
     updateResultBadge();

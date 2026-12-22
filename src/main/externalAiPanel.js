@@ -4,9 +4,20 @@
  * - 로그인 세션은 공용 persist 파티션에 저장되어 한 번만 로그인하면 계속 유지
  * - 프롬프트 자동 입력(붙여넣기) · 마지막 답변 자동 가져오기 지원
  */
-const { WebContentsView, clipboard, shell } = require('electron');
+const { WebContentsView, clipboard, shell, session } = require('electron');
 
 const PARTITION = 'persist:gyomu-ext-ai';
+const AUTH_URL_RE = /(?:accounts\.google\.com|auth\.openai\.com|auth0\.com|login\.microsoftonline\.com|appleid\.apple\.com|\/(?:login|signin|sign-in|auth|oauth)(?:[/?#]|$))/i;
+
+function isAuthOrLoginUrl(url) {
+  return AUTH_URL_RE.test(String(url || ''));
+}
+
+function toCleanChromeUa(rawUa) {
+  return String(rawUa || '')
+    .replace(/\s*Electron\/[\d.]+/i, '')
+    .replace(/\s[\w.-]+\/\d+\.\d+\.\d+(?=\sChrome\/)/, '');
+}
 
 const DEFAULT_SITES = {
   gemini: { label: 'Gemini', url: 'https://gemini.google.com/app' },
@@ -15,6 +26,9 @@ const DEFAULT_SITES = {
 };
 
 const FOCUS_INPUT_SCRIPT = `(() => {
+  if (/accounts\\.google\\.com|auth\\.openai\\.com|auth0\\.com|login\\.microsoftonline\\.com|appleid\\.apple\\.com/i.test(location.hostname)) {
+    return false;
+  }
   const sels = [
     '#prompt-textarea',
     'rich-textarea .ql-editor',
@@ -24,7 +38,11 @@ const FOCUS_INPUT_SCRIPT = `(() => {
     'textarea:not([readonly])',
     'div[contenteditable="true"]',
   ];
-  const vis = (el) => { const r = el.getBoundingClientRect(); return r.width > 80 && r.height > 16; };
+  const vis = (el) => {
+    if (el.tagName === 'INPUT') return false;
+    const r = el.getBoundingClientRect();
+    return r.width > 120 && r.height > 18;
+  };
   for (const s of sels) {
     const els = Array.from(document.querySelectorAll(s)).filter(vis);
     if (els.length === 0) continue;
@@ -112,14 +130,34 @@ function createExternalAiPanel({ getMainWindow, getTab, canShow, sites = DEFAULT
     });
     const wc = view.webContents;
     try {
-      // 구글 등 로그인 화면이 임베디드 브라우저로 차단되지 않도록 일반 Chrome UA 사용
-      const ua = wc.getUserAgent()
-        .replace(/\s*Electron\/[\d.]+/i, '')
-        .replace(/\s[\w.-]+\/\d+\.\d+\.\d+(?=\sChrome\/)/, '');
+      // 구글 등 로그인 화면이 임베디드 브라우저로 차단되지 않도록 세션·뷰 모두 일반 Chrome UA 사용
+      const ua = toCleanChromeUa(wc.getUserAgent());
       wc.setUserAgent(ua);
+      const ses = session.fromPartition(partition);
+      if (ses && typeof ses.setUserAgent === 'function') ses.setUserAgent(ua);
     } catch {
       // ignore
     }
+    const flushCookiesSafe = () => {
+      try {
+        const ses = wc.session;
+        if (ses && typeof ses.flushStorageData === 'function') ses.flushStorageData();
+      } catch {
+        // ignore
+      }
+    };
+    wc.on('did-navigate', (_ev, url) => {
+      if (url && !isAuthOrLoginUrl(url)) flushCookiesSafe();
+    });
+    wc.on('did-create-window', (childWin) => {
+      try {
+        const ua = toCleanChromeUa(childWin.webContents.getUserAgent());
+        childWin.webContents.setUserAgent(ua);
+        childWin.on('closed', flushCookiesSafe);
+      } catch {
+        // ignore
+      }
+    });
     wc.setWindowOpenHandler(({ url }) => {
       if (url && /^https?:\/\//i.test(url)) {
         // Google/OpenAI/Apple/Microsoft OAuth 로그인 팝업은 같은 세션 파티션으로 팝업 허용 (window.opener 유지!)
@@ -228,9 +266,17 @@ function createExternalAiPanel({ getMainWindow, getTab, canShow, sites = DEFAULT
     clipboard.writeText(text);
     await waitLoaded(wc);
 
+    // 로그인 페이지(Google/OpenAI/Claude 인증 화면)에서는 이메일 입력창 등에 프롬프트를 넣지 않고 안내 반환
+    if (isAuthOrLoginUrl(wc.getURL())) {
+      return { ok: false, reason: 'login_required', url: wc.getURL() };
+    }
+
     const t0 = Date.now();
     let focused = false;
     while (Date.now() - t0 < waitMs && !wc.isDestroyed()) {
+      if (isAuthOrLoginUrl(wc.getURL())) {
+        return { ok: false, reason: 'login_required', url: wc.getURL() };
+      }
       try {
         focused = Boolean(await wc.executeJavaScript(FOCUS_INPUT_SCRIPT, true));
       } catch {

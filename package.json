@@ -1,6 +1,6 @@
 {
   "name": "my-neis-remote",
-  "version": "1.2.7",
+  "version": "1.2.8",
   "description": "교무ON — 나이스 · K-에듀파인 · 공문/품의 · 가정통신문 · 생기부 올인원 교사 업무 도구",
   "main": "src/main/main.js",
   "scripts": {
@@ -23,10 +23,12 @@
       "package.json"
     ],
     "asarUnpack": [
-      "src/main/wxsAutoFill.ps1"
+      "src/main/wxsAutoFill.ps1",
+      "src/assets/**/*"
     ],
     "win": {
       "icon": "src/assets/icon.ico",
+      "signAndEditExecutable": true,
       "target": [
         {
           "target": "nsis",
@@ -41,7 +43,10 @@
       "allowToChangeInstallationDirectory": true,
       "perMachine": false,
       "createDesktopShortcut": true,
-      "createStartMenuShortcut": true
+      "createStartMenuShortcut": true,
+      "installerIcon": "src/assets/icon.ico",
+      "uninstallerIcon": "src/assets/icon.ico",
+      "installerHeaderIcon": "src/assets/icon.ico"
     }
   }
 }
