@@ -414,23 +414,160 @@
     return bytes;
   }
 
+  const KOREAN_SINGLE_SURNAMES = new Set(
+    '김이박최정강조윤장임한오서신권황안송전홍류유고문양손배백허노남심하주구곽성차우민진지엄채원천방공현함변염여추도소석선설마길연위표명기반라왕금옥육인맹제모탁국어은편용예경봉사부가복태목형계피두감음빈동온호범좌팽승간상시갈단견당화창'.split(''),
+  );
+  const KOREAN_COMPOUND_SURNAMES = new Set([
+    '남궁', '황보', '제갈', '사공', '선우', '서문', '독고', '동방', '어금', '망절', '소봉', '장곡',
+  ]);
+  const NON_PERSON_3CHAR_WORDS = new Set([
+    '동아리', '학부모', '교직원', '청소년', '어린이', '구성원', '참여자', '상대방', '원어민',
+    '학생회', '자치회', '위원회', '협의회', '연합회', '유치원', '어린이집', '한의원', '복지관',
+    '수련원', '교육원', '연수원', '연구원', '연구소', '도서관', '박물관', '미술관', '기념관',
+    '문화원', '과학관', '천문대', '식물원', '동물원', '보육원', '요양원', '상담원', '소아과',
+    '정신과', '피부과', '가정의', '전문의', '부회장', '사회자', '진행자', '발표자', '토론자',
+    '참가자', '관계자', '담당자', '실무자', '전문가', '연구자', '과학자', '교육자', '기업가',
+    '창업가', '예술가', '작곡가', '연주가', '고고학', '천문학', '생명과', '지구과', '컴퓨터',
+    '별자리', '에너지', '학교별', '학급별', '학년별', '모둠별', '반대표', '조대표', '팀대표',
+    '남다른', '색다른', '또다른', '다양한', '뛰어난', '탁월한', '우수한', '훌륭한', '따뜻한',
+    '친절한', '유능한', '유명한', '저명한', '성실한', '정직한', '진정한', '건강한', '올바른',
+    '새로운', '수많은', '정확한', '분명한', '명확한', '원활한', '충분한', '솔직한', '적절한',
+    '합당한', '유익한', '소중한', '귀중한', '성숙한', '신중한', '주도한', '활발한', '왕성한',
+    '풍부한', '유연한', '신속한', '긴밀한', '긴급한', '독특한', '특별한', '특정한', '유사한',
+    '동일한', '비슷한', '간단한', '복잡한', '어려운', '진실한', '온화한', '차분한', '꼼꼼한',
+    '치밀한', '세심한', '능숙한', '강력한', '명쾌한', '유창한', '쾌활한', '활달한', '온전한',
+    '완벽한', '철저한', '겸손한', '정중한', '단정한', '강인한', '냉철한', '예리한', '명석한',
+    '총명한', '현명한', '고귀한', '숭고한', '위대한', '거대한', '방대한', '대단한', '놀라운',
+    '즐거운', '기꺼운', '자신감', '자발적', '주체적', '합리적', '윤리적', '민주적', '적극적',
+    '체계적', '객관적', '논리적', '비판적', '창의적', '전문적', '효과적', '효율적', '실질적',
+    '구체적', '독창적', '협동적', '주도적', '능동적', '긍정적', '부정적', '개별적', '집단적',
+    '공식적', '직접적', '간접적', '상호적', '지속적', '과학적', '역사적', '예술적', '사회적',
+    '도덕적', '의학적',
+  ]);
+  const GENERIC_UNIV_PREFIX_RE = /^(?:일반|전문|특수|교육|국립|사립|공립|국내|해외|외국|지역|인근|주변|관내|해당|관련|희망|목표|선호|주요|명문|유명|종합|거점|지방|수도권|사이버|방송통신|여자|남자|의과|치과|한의과|약학|간호|공과|자연|인문|사회|사범|예술|체육|음악|미술|경영|법학|농업|수산|해양|교원|과학기술|연구중심|진학|탐방|연계|협력|소속|인접|가까운|원하는|관심)(?:대학교|교육대학|대학원|전문대학|전문대|과기원)$/;
+
+  function isLikelyExternalPersonMention(matchText, fullText = '', matchIndex = 0) {
+    const s = String(matchText || '');
+    if (/^(?:https?:\/\/|www\.)/i.test(s) || s.includes('@')) return true;
+    const m = s.match(/^([가-힣]{3,4})\s*(강사|교수|박사|원장|대표|변호사|의사|기자)(?:님)?(?:의|와|과|에게|께|은|는|이|가|을|를)?$/);
+    if (!m) return false;
+    const candidate = m[1];
+    const title = m[2];
+    const afterText = String(fullText || '').slice(matchIndex + s.length);
+    if (/(?:적인|적|다른|로운|스러운|같은|하는|되는|있는|없는|맞춤형|별|의)$/.test(candidate)) return false;
+    if (NON_PERSON_3CHAR_WORDS.has(candidate)) return false;
+    const hasCompoundSurname = (candidate.length === 3 || candidate.length === 4) && KOREAN_COMPOUND_SURNAMES.has(candidate.slice(0, 2));
+    const hasSingleSurname3 = candidate.length === 3 && KOREAN_SINGLE_SURNAMES.has(candidate[0]);
+    if (!hasCompoundSurname && !hasSingleSurname3) return false;
+    if (title === '교수' && /^\s*(?:능력|법|학습|전략|역량|방법|활동|자료|설계|매체|기법|기술|이론|모형|원리|과정|방식|지도|·|및\s*학습|와\s*학습)/.test(afterText)) return false;
+    if (title === '의사' && /^\s*(?:소통|결정|표현|전달|교환|반영|존중|확인|조율|합의|타진|표명|개진|수렴|제시|통합|능력|역량|밝|드러|물|묻|여쭙|따라|대로|없이|있|없)/.test(afterText)) return false;
+    if (title === '대표' && /^\s*(?:적|성|작|곡|품|선수|팀|단|자격|로서|로\s*(?:선출|뽑|선발|출전|참가|참여|활동|발표|나서|임명|활약|위촉)|에\s*(?:선출|뽑|지원|출마)|가\s*되)/.test(afterText)) return false;
+    if (title === '기자' && /^\s*(?:단|증|활동|체험|실습|회견|로서|로\s*(?:활동|선발|참여|활약))/.test(afterText)) return false;
+    if (title === '박사' && /^\s*(?:과정|학위|논문|급)/.test(afterText)) return false;
+    return true;
+  }
+
+  function isSpecificUniversityMatch(matchText) {
+    const s = String(matchText || '');
+    if (/^[A-Za-z]+$/.test(s)) {
+      if (s === 'Caltech') return true;
+      return s === s.toUpperCase();
+    }
+    if (GENERIC_UNIV_PREFIX_RE.test(s)) return false;
+    return true;
+  }
+
+  function isCertifiedExamMatch(matchText) {
+    const s = String(matchText || '');
+    if (/^[A-Za-z-]+$/.test(s)) {
+      if (/^(?:OPIc|TestDaF|G-TELP|K-MOOC)$/i.test(s)) return true;
+      return s === s.toUpperCase();
+    }
+    return true;
+  }
+
+  function isOutsideAwardOrPatentMatch(matchText, fullText = '', matchIndex = 0) {
+    const s = String(matchText || '');
+    if (/^[A-Za-z&]+$/.test(s)) return s === s.toUpperCase();
+    if (/^특허\s*(?:출원|등록)$/.test(s)) {
+      const after = String(fullText || '').slice(matchIndex + s.length, matchIndex + s.length + 24);
+      if (/^\s*(?:절차|제도|요건|기준|사례|현황|동향|과정|방법)/.test(after)) return false;
+    }
+    return true;
+  }
+
+  function isFamilySocioeconomicMatch(matchText, fullText = '', matchIndex = 0) {
+    const s = String(matchText || '');
+    const after = String(fullText || '').slice(matchIndex + s.length, matchIndex + s.length + 14);
+    if (/의사$/.test(s) && /^\s*(?:소통|결정|표현|전달|교환|반영|존중|확인|조율|합의|타진|표명|개진)/.test(after)) return false;
+    if (/검사$/.test(s) && /^\s*(?:지|결과|법|도구|항목|분석|방법|과정|보고)/.test(after)) return false;
+    if (/교수$/.test(s) && /^\s*(?:법|능력|학습|전략|역량|방법)/.test(after)) return false;
+    return true;
+  }
+
+  function isSensitivePersonalInfoMatch(matchText, fullText = '', matchIndex = 0) {
+    const s = String(matchText || '');
+    if (/^[A-Za-z]+$/.test(s) && s !== s.toUpperCase()) return false;
+    const after = String(fullText || '').slice(matchIndex + s.length, matchIndex + s.length + 28);
+    const before = String(fullText || '').slice(Math.max(0, matchIndex - 20), matchIndex);
+    const personalHint = /(?:본인|학생의|앓|겪|진단|복용\s*중|치료\s*중|결석|조퇴|지각|가정\s*형편|출신|학생으로서)/.test(before + after);
+    if (!personalHint && /^(?:의\s*(?:원인|기전|증상|예방|실태|문제|현황|차별|인식|이해|극복|해결)|\s*(?:치료제|예방\s*(?:방안|교육|활동|캠페인)|지원\s*(?:정책|방안|제도|사업)|복지\s*(?:정책|제도|방안|지원|사업)|관련\s*(?:탐구|조사|연구|발표|보고서|정책|법률|주제)|주제로|에\s*대한\s*(?:탐구|조사|연구|발표|보고서|인식|이해)|문제를\s*(?:탐구|조사|분석|발표|토론)))/.test(after)) {
+      return false;
+    }
+    return true;
+  }
+
+  function isSchoolViolenceRecordMatch(matchText, fullText = '', matchIndex = 0) {
+    const s = String(matchText || '');
+    if (/^학교폭력\s*(?:가해|피해|신고)$/.test(s)) {
+      const around = String(fullText || '').slice(Math.max(0, matchIndex - 24), matchIndex + s.length + 28);
+      const hasDisciplinary = /(?:조치|처분|학폭위|심의|징계|전학|출석정지|서면사과|학급교체)/.test(around);
+      const hasPrevention = /(?:예방|교육|캠페인|인식|탐구|조사|토론|대처|절차|방지|근절|역할극|포스터|표어|공감)/.test(around);
+      if (!hasDisciplinary && hasPrevention) return false;
+    }
+    return true;
+  }
+
+  function isAwardDuplicateMatch(matchText, fullText = '', matchIndex = 0) {
+    const s = String(matchText || '');
+    if (/^대상/.test(s)) {
+      const before = String(fullText || '').slice(Math.max(0, matchIndex - 14), matchIndex);
+      if (/(?:연구|관찰|지원|교육|비교|분석|조사|평가|설문|인터뷰|멘토링|상담|봉사|실험|측정|탐구|학습|보호|관리)\s*$/.test(before)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  function isNegativeLabelMatch(matchText, fullText = '', matchIndex = 0) {
+    const s = String(matchText || '');
+    if (/^(?:게으름|나태함)$/.test(s)) {
+      const after = String(fullText || '').slice(matchIndex + s.length, matchIndex + s.length + 14);
+      if (/^(?:을|를)?\s*(?:없이|피우지\s*않|경계|극복|이겨내|멀리|버리)/.test(after)) return false;
+    }
+    return true;
+  }
+
   const PROHIBITED_RULES = [
     {
       category: '대학명',
       severity: 'error',
-      pattern: /(?:(?<![A-Za-z])(?:KAIST|POSTECH|UNIST|DGIST|GIST|KENTECH|MIT|UCLA|NYU|Caltech)(?![A-Za-z])|서울대|연세대|고려대|카이스트|포스텍|유니스트|디지스트|지스트|켄텍|서강대|성균관대|한양대|중앙대|경희대|한국외대|서울시립대|이화여대|숙명여대|건국대|동국대|홍익대|국민대|숭실대|세종대|단국대|광운대|명지대|상명대|가톨릭대|가천대|인하대|아주대|부산대|부경대|동아대|경북대|영남대|계명대|전남대|조선대|충남대|충북대|전북대|강원대|제주대|경상대|경찰대|육군사관학교|해군사관학교|공군사관학교|국군간호사관학교|하버드|스탠퍼드|예일대|프린스턴|콜롬비아대|옥스퍼드|케임브리지|버클리|도쿄대|칭화대|베이징대|[가-힣]{2,8}(?:대학교|교육대학|교대|대학원|전문대|과기원))/gi,
+      pattern: /(?:(?<![A-Za-z])(?:KAIST|POSTECH|UNIST|DGIST|GIST|KENTECH|MIT|UCLA|NYU|Caltech)(?![A-Za-z])|(?<![가-힣])(?:서울대|연세대|고려대|서강대|성균관대|한양대|중앙대|경희대|한국외대|서울시립대|이화여대|숙명여대|건국대|동국대|홍익대|국민대|숭실대|세종대|단국대|광운대|명지대|상명대|가톨릭대|가천대|인하대|아주대|부산대|부경대|동아대|경북대|영남대|계명대|전남대|조선대|충남대|충북대|전북대|강원대|제주대|경상대|경찰대|예일대|콜롬비아대|도쿄대|칭화대|베이징대)(?!(?:상|표|회|륙|중|다수|통합|응|책|안|단|로|기|적|화|결|비|처|전|조))|카이스트|포스텍|유니스트|디지스트|지스트|켄텍|한국교원대|(?:서울|경인|춘천|청주|공주|전주|광주|대구|부산|진주|제주)교대|육군사관학교|해군사관학교|공군사관학교|국군간호사관학교|하버드|스탠퍼드|프린스턴|옥스퍼드|케임브리지|버클리|(?<![가-힣])[가-힣]{2,8}(?:대학교|교육대학|대학원|전문대학|과기원)|(?<![가-힣])[가-힣]{2,8}전문대(?![가-힣]))/gi,
+      filterMatch: isSpecificUniversityMatch,
       tip: '특정 대학·과기원·교대·사관학교·대학원 명칭은 기재 금지입니다. "대학 탐방", "관련 학과" 등으로 순화하세요.',
     },
     {
       category: '공인어학·인증시험',
       severity: 'error',
       pattern: /(?:(?<![A-Za-z])(?:TOEIC(?:\s*Speaking)?|TOEFL|TEPS(?:-S)?|IELTS|HSK|JLPT|JPT|DELF|DALF|DELE|TCF|TestDaF|TORFL|OPIc|G-TELP|FLEX|PELT|TOSEL|TESOL|BCT|CPT|SAT|ACT|GRE|GMAT|ITQ|GTQ|MOS|K-MOOC)(?![A-Za-z])|(?<![A-Za-z])(?:AP|IB)\s*(?:시험|점수|성적|과목|미적분|물리|화학|생물|\d+점)|토익(?:\s*스피킹)?|토플|텝스|아이엘츠|오픽|지텔프|토셀|한국사능력검정(?:시험)?|한능검|KBS\s*한국어능력시험|한자능력검정(?:시험)?|컴퓨터활용능력|컴활|정보처리기능사|워드프로세서\s*\d급|민간\s*자격(?:증)?|어학\s*(?:성적|점수|등급))/gi,
+      filterMatch: isCertifiedExamMatch,
       tip: '공인어학시험·해외 표준시험(SAT/ACT 등)·민간자격 및 인증시험 명칭·점수는 기재 금지입니다.',
     },
     {
       category: '교외수상·대회·논문·특허·모의고사',
       severity: 'error',
       pattern: /(?:교외\s*(?:수상|대회|입상|경시|활동|체험|캠프|봉사|장학)|올림피아드|학술지\s*(?:게재|투고|등재)|소논문|(?<![A-Za-z])R&E(?![A-Za-z])|논문\s*(?:발표|투고|게재|등재|작성)|특허\s*(?:출원|등록)|도서\s*출간|출판\s*등록|모의고사\s*(?:등급|백분위|성적|점수|\d등급)|수능\s*(?:등급|점수|백분위|\d등급)|모의유엔|(?<![A-Za-z])(?:MUN|KMO|KPhO|KChO|KBO|KAO|KOI|KSCY)(?![A-Za-z])|어학\s*연수|해외\s*(?:어학연수|유학|봉사|캠프)|장학금\s*(?:수혜|수여|지급)|장학생\s*선발)/gi,
+      filterMatch: isOutsideAwardOrPatentMatch,
       tip: '교외 대회·수상·캠프·장학금, 소논문(R&E)·논문·특허, 모의고사·수능 성적, 어학연수는 기재 금지입니다.',
     },
     {
@@ -443,13 +580,15 @@
     {
       category: '부모·친인척 사회경제적 지위',
       severity: 'error',
-      pattern: /(?:(?:아버지|어머니|부친|모친|부모(?:님)?|친척|외삼촌|삼촌|고모|이모|할아버지|할머니|조부|조모|형|오빠|누나|언니)(?:이|가|은|는|의|께서)?\s*(?:의사|치과의사|한의사|약사|수의사|교수|박사|변호사|판사|검사|변리사|회계사|세무사|외교관|국회의원|파일럿|조종사|대표|사장|임원|CEO|공무원|기업인|사업가?|회사|병원|의원|로펌|법무법인|대기업|직업)|(?:유복한|부유한|넉넉한)\s*(?:가정|환경|집안)|경제적(?:으로)?\s*(?:여유|풍족|부유)|고소득|자산가|금수저)/gi,
+      pattern: /(?:(?<![가-힣])(?:아버지|어머니|부친|모친|부모(?:님)?|친척|외삼촌|삼촌|고모|이모|할아버지|할머니|조부|조모|형|오빠|누나|언니)(?:이|가|은|는|의|께서)?\s*(?:의사|치과의사|한의사|약사|수의사|교수|박사|변호사|판사|검사|변리사|회계사|세무사|외교관|국회의원|파일럿|조종사|대표|사장|임원|CEO|공무원|기업인|사업가?|회사|병원|의원|로펌|법무법인|대기업|직업)|(?:유복한|부유한|넉넉한)\s*(?:가정|환경|집안)|경제적(?:으로)?\s*(?:여유|풍족|부유)|고소득|자산가|금수저)/gi,
+      filterMatch: isFamilySocioeconomicMatch,
       tip: '부모·친인척의 직업·직장·학력 등 사회·경제적 지위를 암시하는 표현은 기재 금지입니다.',
     },
     {
       category: '질병·장애·가정환경 민감정보',
       severity: 'error',
       pattern: /(?:(?<![A-Za-z])ADHD(?![A-Za-z])|아스퍼거|자폐(?:스펙트럼)?|틱\s*장애|우울증|공황\s*장애|불안\s*장애|조현병|정신과\s*(?:진료|치료|상담|약)|약물\s*(?:복용|치료)|장애\s*(?:등급|등록|판정)|기초생활\s*수급|차상위\s*계층|한부모\s*가정|조손\s*가정|결손\s*가정|다문화\s*가정|부모(?:님)?(?:의)?\s*이혼|가정\s*불화|가정\s*폭력|생활고)/gi,
+      filterMatch: isSensitivePersonalInfoMatch,
       tip: '학생·가정의 질병명, 장애, 가정환경 등 민감한 개인정보는 인권·개인정보 보호 원칙상 기재 금지입니다.',
     },
     {
@@ -457,30 +596,33 @@
       severity: 'error',
       skipModes: ['attendance'],
       pattern: /(?:학교폭력\s*(?:조치|처분|위원회|대책심의위원회|가해|피해|신고)|학폭위|서면사과|출석정지|학급교체|전학\s*조치|퇴학\s*처분|[1-9]호\s*조치)/gi,
+      filterMatch: isSchoolViolenceRecordMatch,
       tip: '학교폭력 조치사항은 전용 란에만 입력하며 세특·창체·행특에 임의로 서술하지 않습니다.',
     },
     {
       category: '기관·상호·플랫폼·교재명',
       severity: 'warn',
-      pattern: /(?:삼성전자|현대자동차|기아자동차|LG전자|SK하이닉스|포스코|네이버|카카오|구글|애플|유튜브|인스타그램|페이스북|틱톡|넷플릭스|쿠팡|배달의민족|스타벅스|올리브영|다이소|EBS|메가스터디|대성마이맥|이투스|청담어학원|정상어학원|챗GPT|(?<![A-Za-z])(?:ChatGPT|Gemini|Claude|Notion|Canva|Padlet|Kahoot)(?![A-Za-z])|제미나이|클로드|노션|캔바|미리캔버스|패들렛|카훗|개념원리|자이스토리|마더텅|수능특강|수능완성|블랙라벨|쎈\s*수학|일품\s*수학|매3비|매3문|워드마스터|능률보카)/gi,
+      pattern: /(?:삼성전자|현대자동차|기아자동차|LG전자|SK하이닉스|포스코|(?<![가-힣])네이버|(?<![가-힣])카카오(?!열매|빈|버터|닙스|함량|매스|파우더|농장|재배|초콜릿)|(?<![가-힣])구글|(?<![가-힣])애플(?!파이|민트|주스|사이다|망고)|유튜브|인스타그램|페이스북|틱톡|넷플릭스|(?<![가-힣])쿠팡|배달의민족|스타벅스|올리브영|(?<![가-힣])다이소|(?<![A-Za-z])EBS(?![A-Za-z])|메가스터디|대성마이맥|이투스|청담어학원|정상어학원|챗GPT|(?<![A-Za-z])(?:ChatGPT|Gemini|Claude|Notion|Canva|Padlet|Kahoot)(?![A-Za-z])|제미나이|(?<![가-힣])클로드|(?<![가-힣])노션|(?<![가-힣])캔바|미리캔버스|패들렛|(?<![가-힣])카훗|개념원리|자이스토리|마더텅|수능특강|수능완성|블랙라벨|쎈\s*수학|일품\s*수학|매3비|매3문|워드마스터|능률보카)/gi,
       tip: '특정 기업·플랫폼·AI 서비스·사설 교재명은 일반 명칭(예: 생성형 AI, 동영상 플랫폼, 협업 도구, 참고서)으로 순화하세요.',
     },
     {
       category: '교내 수상 중복·자격증',
       severity: 'warn',
-      pattern: /(?:(?:최우수상|우수상|장려상|대상|금상|은상|동상|입상|수상)\s*(?:을|를)?\s*(?:수상|받음|차지|거둠)|대회에서\s*(?:1위|2위|3위|입상|수상)|자격증(?:을|를)?\s*(?:취득|보유|합격))/gi,
+      pattern: /(?:(?<![가-힣])(?:최우수상|우수상|장려상|대상|금상|은상|동상)\s*(?:을|를)?\s*(?:수상|받음|차지|거둠)|대회에서\s*(?:1위|2위|3위|입상|수상)|자격증(?:을|를)?\s*(?:취득|보유|합격))/gi,
+      filterMatch: isAwardDuplicateMatch,
       tip: '수상 실적·자격증 취득 자체보다는 활동 과정 중심으로 서술하는 것을 권장합니다.',
     },
     {
       category: '사교육 유발 표현',
       severity: 'warn',
-      pattern: /(?:학원(?:에서|을|에|의)?|과외(?:를|로|에서)?|사교육|선행\s*학습|인강|인터넷\s*강의)/gi,
+      pattern: /(?:(?:(?<![가-힣])|(?:영어|수학|국어|과학|논술|입시|보습|종합|단과|어|코딩|미술|음악|체육|피아노|태권도|속셈))학원(?:에서|을|에|의)?|과외(?:를|로|에서)?|사교육|선행\s*학습|인강|인터넷\s*강의)/gi,
       tip: '학원·과외·선행학습·인강 등 사교육 유발 표현은 생기부에 기재하지 않습니다.',
     },
     {
       category: 'URL·이메일·외부인물 실명',
       severity: 'warn',
-      pattern: /(?:https?:\/\/\S+|www\.[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}|[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}|(?<![가-힣])[가-힣]{2,4}\s*(?:강사|교수|박사|원장|대표|변호사|의사|기자)(?:님|의|와|과|에게)?)/gi,
+      pattern: /(?:https?:\/\/\S+|www\.[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}|[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}|(?<![가-힣])[가-힣]{3,4}\s*(?:강사|교수|박사|원장|대표|변호사|의사|기자)(?:님)?(?:의|와|과|에게|께|은|는|이|가|을|를)?(?![가-힣]))/gi,
+      filterMatch: isLikelyExternalPersonMention,
       tip: '웹 주소(URL)·이메일·외부 강사/전문가 실명은 적지 않고 "관련 누리집", "전문가 특강" 등으로 일반화하세요.',
     },
     {
@@ -488,6 +630,7 @@
       severity: 'warn',
       skipModes: ['attendance'],
       pattern: /(?:불성실함|무책임함|이기적임|게으름|나태함|산만하기만|집중력이\s*전혀\s*없|능력이\s*(?:매우\s*)?부족함|태도가\s*불량함|문제아|꿀잼|노잼|갓생|레전드|어그로|멘붕|캐리함|존맛|개꿀|찐친)/gi,
+      filterMatch: isNegativeLabelMatch,
       tip: '단점은 단정·낙인 표현 대신 변화 가능성과 개선 노력을 함께 서술하고, 은어·신조어는 표준어로 순화하세요.',
     },
     {
@@ -526,7 +669,7 @@
     { wrong: '할께', fix: '할게', pattern: /할께/g, tip: "맞춤법 오류: '할께' → '할게'" },
     { wrong: '뵈요', fix: '봬요', pattern: /뵈요/g, tip: "맞춤법 오류: '뵈요' → '봬요'" },
     { wrong: '웬지', fix: '왠지', pattern: /웬지/g, tip: "맞춤법 오류: '웬지' → '왠지'" },
-    { wrong: '어느세', fix: '어느새', pattern: /어느세/g, tip: "맞춤법 오류: '어느세' → '어느새'" },
+    { wrong: '어느세', fix: '어느새', pattern: /어느세(?![가-힣])/g, tip: "맞춤법 오류: '어느세' → '어느새'" },
     { wrong: '참여합.', fix: '참여함.', pattern: /참여합\./g, tip: "오타: '참여합.' → '참여함.'" },
     { wrong: '우수합.', fix: '우수함.', pattern: /우수합\./g, tip: "오타: '우수합.' → '우수함.'" },
     { wrong: '드러넴', fix: '드러냄', pattern: /드러넴/g, tip: "오타: '드러넴' → '드러냄'" },
@@ -615,6 +758,10 @@
         const hits = new Set();
         let m;
         while ((m = rule.pattern.exec(raw)) !== null) {
+          if (typeof rule.filterMatch === 'function' && !rule.filterMatch(m[0], raw, m.index)) {
+            if (m.index === rule.pattern.lastIndex) rule.pattern.lastIndex++;
+            continue;
+          }
           hits.add(m[0]);
           spans.push({ start: m.index, end: m.index + m[0].length, severity: rule.severity });
           if (m.index === rule.pattern.lastIndex) rule.pattern.lastIndex++;
