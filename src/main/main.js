@@ -1218,7 +1218,13 @@ async function downloadAppUpdate() {
       shell.showItemInFolder(destPath);
       sendToast(`✅ 다운로드 완료! 다운로드 폴더의 '${safeName}'을 실행해 주세요.`, 'success');
     } else {
-      sendToast(`✅ 새 버전(v${updateInfo.latestVersion}) 다운로드 완료! 설치 파일을 실행합니다.`, 'success');
+      sendToast(`✅ 새 버전(v${updateInfo.latestVersion}) 다운로드 완료! 기존 앱을 종료하고 설치를 시작합니다.`, 'success');
+      if (/\.exe$/i.test(destPath)) {
+        isQuitting = true;
+        setTimeout(() => {
+          try { app.quit(); } catch {}
+        }, 450);
+      }
     }
     return { ok: true, filePath: destPath };
   } catch (err) {
