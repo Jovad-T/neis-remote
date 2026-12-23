@@ -1,6 +1,6 @@
 {
   "name": "my-neis-remote",
-  "version": "1.2.11",
+  "version": "1.2.12",
   "description": "교무ON — 나이스 · K-에듀파인 · 공문/품의 · 가정통신문 · 생기부 올인원 교사 업무 도구",
   "main": "src/main/main.js",
   "scripts": {

@@ -130,6 +130,15 @@ const externalAiPanel = createExternalAiPanel({
   canShow: (ownerId) => windowMode === 'expanded' && !isModalOpen && activeTabId === ownerId,
 });
 
+// 내장 실시간 PDF 인쇄 미리보기 (Windows 11 기본 인쇄창 미리보기 미지원 대체)
+const { createPrintPreviewManager } = require('./printPreview');
+const printPreview = createPrintPreviewManager({
+  getMainWindow: () => mainWindow,
+  getAppIcon: () => createAppIcon(false),
+  onPdfSaved: (filePath) => recordCompletedDownload(filePath),
+  sendToast: (msg, type) => sendToast(msg, type),
+});
+
 const keepAliveStatus = {
   enabled: true,
   lastCheckAt: null,
@@ -2939,8 +2948,7 @@ function registerIpcHandlers() {
 
   ipcMain.handle('noticeMaker:print', (event) => {
     try {
-      event.sender.print({ silent: false, printBackground: true });
-      return { ok: true };
+      return printPreview.openPrintPreview(event.sender, { title: '가정통신문 인쇄 미리보기' });
     } catch (err) {
       return { ok: false, error: err.message };
     }
@@ -4018,6 +4026,11 @@ app.on('certificate-error', (event, _webContents, url, _error, _certificate, cal
   callback(false);
 });
 
+// 모든 웹 탭·팝업·도구에서 Ctrl+P 및 window.print()를 내장 실시간 인쇄 미리보기로 연결
+app.on('web-contents-created', (_event, wc) => {
+  printPreview.attachToWebContents(wc);
+});
+
 app.whenReady().then(() => {
   store = new ConfigStore(app.getPath('userData'));
   // Windows 시작 시 자동 실행 설정이 켜져 있으면 최신 실행 파일 경로로 동기화
@@ -4029,6 +4042,19 @@ app.whenReady().then(() => {
   registerIpcHandlers();
   createTray();
   createMainWindow();
+  // 툴바에 포커스가 있는 상태에서 Ctrl+P를 눌러도 현재 활성 탭의 인쇄 미리보기를 실행
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.on('before-input-event', (ev, input) => {
+      if (input.type !== 'keyDown') return;
+      if ((input.control || input.meta) && !input.alt && String(input.key || '').toLowerCase() === 'p') {
+        const curTab = activeTabId ? tabs.get(activeTabId) : null;
+        if (curTab && curTab.view && !curTab.view.webContents.isDestroyed()) {
+          ev.preventDefault();
+          printPreview.openPrintPreview(curTab.view.webContents, { title: curTab.title });
+        }
+      }
+    });
+  }
   startKeepAliveScheduler();
   startUpdateCheckScheduler();
 });
