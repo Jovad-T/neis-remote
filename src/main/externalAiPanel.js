@@ -146,8 +146,32 @@ function createExternalAiPanel({ getMainWindow, getTab, canShow, sites = DEFAULT
         // ignore
       }
     };
+    const emitState = (urlOverride = '') => {
+      const tab = ownerTabId ? getTab(ownerTabId) : null;
+      if (!tab || !tab.view || tab.view.webContents.isDestroyed()) return;
+      const curUrl = String(urlOverride || (!wc.isDestroyed() ? wc.getURL() : '') || '');
+      const isGoogleAuth = /accounts\.google\.com/i.test(curUrl);
+      const isLoginPage = isAuthOrLoginUrl(curUrl);
+      try {
+        tab.view.webContents.send('extAi:state', {
+          provider,
+          url: curUrl,
+          isGoogleAuth,
+          isLoginPage,
+        });
+      } catch {
+        // ignore
+      }
+    };
     wc.on('did-navigate', (_ev, url) => {
       if (url && !isAuthOrLoginUrl(url)) flushCookiesSafe();
+      emitState(url);
+    });
+    wc.on('did-navigate-in-page', (_ev, url) => {
+      emitState(url);
+    });
+    wc.on('did-finish-load', () => {
+      emitState();
     });
     wc.on('did-create-window', (childWin) => {
       try {
@@ -227,7 +251,15 @@ function createExternalAiPanel({ getMainWindow, getTab, canShow, sites = DEFAULT
       view.webContents.loadURL(sites[key].url).catch(() => {});
     }
     reposition();
-    return { ok: true, provider: key, label: sites[key].label, url: view.webContents.getURL() || sites[key].url };
+    const curUrl = view.webContents.getURL() || sites[key].url;
+    return {
+      ok: true,
+      provider: key,
+      label: sites[key].label,
+      url: curUrl,
+      isGoogleAuth: /accounts\.google\.com/i.test(curUrl),
+      isLoginPage: isAuthOrLoginUrl(curUrl),
+    };
   }
 
   function setRect(nextRect) {
@@ -331,7 +363,9 @@ function createExternalAiPanel({ getMainWindow, getTab, canShow, sites = DEFAULT
     const key = provider || activeProvider || 'gemini';
     const view = views.get(key);
     const cur = view && !view.webContents.isDestroyed() ? view.webContents.getURL() : '';
-    const url = /^https?:\/\//i.test(cur) ? cur : (sites[key] && sites[key].url) || sites.gemini.url;
+    const defaultUrl = (sites[key] && sites[key].url) || sites.gemini.url;
+    // 내장 창이 구글/OAuth 로그인 차단 화면에 머물러 있으면 오류 URL 대신 AI 서비스 정상 주소를 염
+    const url = /^https?:\/\//i.test(cur) && !isAuthOrLoginUrl(cur) ? cur : defaultUrl;
     await shell.openExternal(url);
     return { ok: true, url };
   }

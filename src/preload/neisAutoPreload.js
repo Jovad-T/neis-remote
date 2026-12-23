@@ -18,6 +18,11 @@ contextBridge.exposeInMainWorld('neisAutoApi', {
   extAiGrabAnswer: (payload) => ipcRenderer.invoke('extAi:grabAnswer', payload),
   extAiReload: (payload) => ipcRenderer.invoke('extAi:reload', payload),
   extAiOpenBrowser: (payload) => ipcRenderer.invoke('extAi:openBrowser', payload),
+  onExtAiState: (cb) => {
+    const listener = (_e, data) => cb(data);
+    ipcRenderer.on('extAi:state', listener);
+    return () => ipcRenderer.removeListener('extAi:state', listener);
+  },
   navigateMenu: (payload) => ipcRenderer.invoke('neisAuto:navigateMenu', payload),
   readRoster: (payload) => ipcRenderer.invoke('neisAuto:readRoster', payload),
   switchGroup: (payload) => ipcRenderer.invoke('neisAuto:switchGroup', payload),

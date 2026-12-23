@@ -48,7 +48,28 @@
         border-radius: 8px; padding: 4px 9px; font-family: inherit; font-size: 12px; font-weight: 800; cursor: pointer; white-space: nowrap;
       }
       .gai-icon-btn:hover { background: #f1f5f9; }
+      .gai-icon-btn.browser {
+        background: linear-gradient(135deg, #0f766e, #0d9488); color: #ffffff; border-color: #0f766e;
+      }
+      .gai-icon-btn.browser:hover { filter: brightness(1.06); background: linear-gradient(135deg, #0f766e, #0d9488); }
       .gai-icon-btn.close { border-color: transparent; font-size: 15px; background: transparent; }
+      .gai-auth-banner {
+        margin: 6px 12px 0; padding: 8px 11px; border-radius: 9px;
+        background: #fffbeb; border: 1px solid #fcd34d; color: #92400e;
+        display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+        font-size: 11.5px; font-weight: 700; line-height: 1.4; flex-shrink: 0;
+      }
+      .gai-auth-banner.hidden { display: none !important; }
+      .gai-auth-banner .gai-banner-text { flex: 1; min-width: 200px; }
+      .gai-auth-banner .gai-banner-sub { display: block; font-size: 10.5px; font-weight: 600; color: #b45309; margin-top: 2px; }
+      .gai-clip-banner {
+        margin: 0; padding: 6px 10px; border-radius: 8px;
+        background: #ecfdf5; border: 1px solid #6ee7b7; color: #065f46;
+        display: flex; align-items: center; justify-content: space-between; gap: 8px;
+        font-size: 11.5px; font-weight: 800;
+      }
+      .gai-clip-banner.hidden { display: none !important; }
+      .gai-result.flash { box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.35); border-color: #10b981; }
       .gai-provider-bar {
         display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
         padding: 7px 12px; border-bottom: 1px solid #e2e8f0; background: #f8fafc; flex-shrink: 0;
@@ -163,10 +184,92 @@
   let provider = 'gemini';
   let resizeObserver = null;
   let rectRaf = 0;
+  let unsubExtAiState = null;
+  let awaitingBrowserReturn = false;
+  let lastCopiedPrompt = '';
+  let lastHandledClip = '';
+  let pendingClipText = '';
+  let lastClipCheckAt = 0;
   const insertedFor = new Set();
 
   function getHost() { return dockEl && dockEl.querySelector('#gaiHost'); }
   function q(sel) { return dockEl.querySelector(sel); }
+
+  function setAuthBanner(visible, siteLabel = '') {
+    const el = q('#gaiAuthBanner');
+    if (!el) return;
+    const wasHidden = el.classList.contains('hidden');
+    el.classList.toggle('hidden', !visible);
+    const btn = q('#gaiBtnBannerBrowser');
+    if (btn && siteLabel) btn.textContent = `🌐 크롬/엣지에서 ${siteLabel} 열기`;
+    if (wasHidden !== !visible) syncRect();
+  }
+
+  function setPendingClipBanner(text) {
+    pendingClipText = String(text || '');
+    const el = q('#gaiClipBanner');
+    if (!el) return;
+    const wasHidden = el.classList.contains('hidden');
+    el.classList.toggle('hidden', !pendingClipText);
+    const msg = q('#gaiClipBannerMsg');
+    if (msg && pendingClipText) {
+      msg.textContent = `📋 브라우저에서 복사한 새 답변(${pendingClipText.length.toLocaleString('ko-KR')}자)이 감지되었습니다.`;
+    }
+    if (wasHidden !== !pendingClipText) syncRect();
+  }
+
+  function fillResultFromClipboard(text, autoMsg) {
+    const ta = q('#gaiResultTa');
+    if (!ta) return;
+    ta.value = text;
+    ta.classList.add('flash');
+    setTimeout(() => ta.classList.remove('flash'), 1200);
+    setPendingClipBanner('');
+    updateResultBadge();
+    setStatus(autoMsg || '✅ 크롬/엣지에서 복사한 AI 답변을 자동으로 채웠습니다! 확인 후 [✅ 본문에 적용]을 누르세요.', 'ok');
+    if (cfg && cfg.showToast) cfg.showToast('✅ 복사한 AI 답변을 자동으로 불러왔습니다! 확인 후 [적용]을 누르세요.', 'success');
+  }
+
+  async function checkClipboardOnReturn() {
+    if (!dockEl || dockEl.classList.contains('hidden') || !awaitingBrowserReturn) return;
+    const now = Date.now();
+    if (now - lastClipCheckAt < 500) return;
+    lastClipCheckAt = now;
+    const clip = String((await readClipboard(cfg && cfg.api)) || '').trim();
+    if (!clip || clip.length < 12) return;
+    if (clip === lastCopiedPrompt || clip === lastHandledClip) return;
+    const curVal = q('#gaiResultTa') ? q('#gaiResultTa').value.trim() : '';
+    if (clip === curVal) {
+      lastHandledClip = clip;
+      return;
+    }
+    lastHandledClip = clip;
+    awaitingBrowserReturn = false;
+    if (!curVal) {
+      fillResultFromClipboard(clip);
+    } else {
+      setPendingClipBanner(clip);
+    }
+  }
+
+  async function openCurrentInExternalBrowser() {
+    const text = refreshPrompt();
+    if (text) {
+      await copyText(cfg && cfg.api, text);
+      lastCopiedPrompt = text.trim();
+      lastHandledClip = '';
+    }
+    awaitingBrowserReturn = true;
+    setPendingClipBanner('');
+    const site = AI_SITES.find((s) => s.id === provider) || AI_SITES[0];
+    if (cfg && cfg.api && cfg.api.extAiOpenBrowser) {
+      await cfg.api.extAiOpenBrowser({ provider });
+    }
+    setStatus(`🌐 크롬/엣지에서 ${site.label}을(를) 열었습니다! Ctrl+V → Enter 후 답변을 [복사]하고 교무ON으로 돌아오시면 자동으로 채워집니다.`, 'ok');
+    if (cfg && cfg.showToast) {
+      cfg.showToast(`🌐 프롬프트 복사 완료! 크롬/엣지에서 ${site.label}에 Ctrl+V → 답변 복사 후 돌아오세요.`, 'success');
+    }
+  }
 
   function currentRect() {
     const host = getHost();
@@ -232,13 +335,21 @@
     const res = await cfg.api.extAiInsertPrompt({ provider, promptText: text });
     if (res && res.ok) {
       insertedFor.add(provider);
+      setAuthBanner(false);
       setStatus(`✅ 프롬프트가 ${site.label} 입력창에 들어갔습니다. Enter(전송)만 누르세요! 답변이 나오면 아래 [🤖 답변 가져오기]`, 'ok');
     } else if (res && res.reason === 'login_required') {
       insertedFor.delete(provider);
-      setStatus(`🔐 ${site.label} 로그인이 필요합니다. 한 번 로그인하면 다음부터는 자동 유지됩니다! 로그인 후 상단 [⤴ 프롬프트 넣기]를 눌러 주세요. (클립보드 복사됨)`, 'warn');
+      const isGoogle = /accounts\.google\.com/i.test(String(res.url || '')) || provider === 'gemini';
+      if (isGoogle) setAuthBanner(true, site.label);
+      setStatus(
+        isGoogle
+          ? `🔒 구글 정책상 내장 창 로그인이 차단됩니다. 상단 [🌐 크롬/엣지 열기]를 누르면 프롬프트가 복사되어 바로 열립니다!`
+          : `🔐 ${site.label} 로그인이 필요합니다. 이메일 로그인은 한 번만 하면 계속 유지됩니다! (또는 [🌐 크롬/엣지 열기])`,
+        'warn',
+      );
     } else if (res && res.reason === 'no_input') {
       insertedFor.delete(provider);
-      setStatus(`⚠ ${site.label} 입력창을 찾지 못했습니다. 로그인 후 [⤴ 프롬프트 넣기]를 눌러 주세요. (클립보드에도 복사됨 — Ctrl+V 가능)`, 'warn');
+      setStatus(`⚠ ${site.label} 입력창을 찾지 못했습니다. 로그인 후 [⤴ 프롬프트 넣기] 또는 [🌐 크롬/엣지 열기]를 이용해 주세요.`, 'warn');
     } else {
       insertedFor.delete(provider);
       setStatus('⚠ 자동 입력에 실패했습니다. 프롬프트가 클립보드에 복사되어 있으니 입력창에 Ctrl+V 해 주세요.', 'warn');
@@ -249,11 +360,17 @@
     provider = AI_SITES.some((s) => s.id === id) ? id : 'gemini';
     try { localStorage.setItem(LS_KEY, provider); } catch {}
     dockEl.querySelectorAll('.gai-tab').forEach((b) => b.classList.toggle('active', b.dataset.site === provider));
+    setAuthBanner(false);
+    const site = AI_SITES.find((s) => s.id === provider) || AI_SITES[0];
     const host = getHost();
-    if (host) host.textContent = `${(AI_SITES.find((s) => s.id === provider) || {}).label} 화면을 불러오는 중…`;
+    if (host) host.textContent = `${site.label} 화면을 불러오는 중…`;
     const rect = currentRect();
+    let showRes = null;
     if (cfg && cfg.api && cfg.api.extAiShow && rect) {
-      await cfg.api.extAiShow({ provider, rect });
+      showRes = await cfg.api.extAiShow({ provider, rect });
+    }
+    if (showRes && showRes.isGoogleAuth) {
+      setAuthBanner(true, site.label);
     }
     syncRect();
     if (insert) await insertPrompt(false);
@@ -275,11 +392,11 @@
       <div class="gai-provider-bar">
         ${AI_SITES.map((s) => `<button type="button" class="gai-tab" data-site="${s.id}" style="--sb-color:${s.color};--sb-soft:${s.soft};--sb-border:${s.border};">${s.icon} ${s.label}</button>`).join('')}
         <span class="gai-spacer"></span>
-        <button type="button" class="gai-icon-btn" id="gaiBtnInsert" title="현재 프롬프트를 AI 입력창에 자동으로 넣기">⤴ 프롬프트 넣기</button>
+        <button type="button" class="gai-icon-btn browser" id="gaiBtnBrowser" title="프롬프트를 자동 복사하고 이미 로그인된 크롬/엣지 브라우저로 열기">🌐 크롬/엣지 열기</button>
+        <button type="button" class="gai-icon-btn" id="gaiBtnInsert" title="현재 프롬프트를 내장 AI 입력창에 자동으로 넣기">⤴ 프롬프트 넣기</button>
         <button type="button" class="gai-icon-btn" id="gaiBtnCopyPrompt" title="프롬프트를 클립보드에 복사">📋 복사</button>
         <button type="button" class="gai-icon-btn" id="gaiBtnTogglePrompt" title="생성된 프롬프트 내용 보기/숨기기">📄 <small id="gaiPromptMeta">0자</small></button>
         <button type="button" class="gai-icon-btn" id="gaiBtnReload" title="AI 화면 새로고침">⟳</button>
-        <button type="button" class="gai-icon-btn" id="gaiBtnBrowser" title="기본 브라우저에서 열기 (로그인이 막힐 때)">↗</button>
       </div>
       <div class="gai-controls" id="gaiControls"></div>
       <div class="gai-instr-row">
@@ -288,9 +405,23 @@
         <button type="button" class="gai-icon-btn" id="gaiBtnRefresh" title="지시사항·대상 변경 후 프롬프트 다시 만들기">🔄 반영</button>
       </div>
       <div class="gai-prompt-box hidden" id="gaiPromptBox"><textarea id="gaiPromptTa" readonly></textarea></div>
+      <div class="gai-auth-banner hidden" id="gaiAuthBanner">
+        <div class="gai-banner-text">
+          🔒 구글 정책상 앱 내장 창에서는 Google 로그인이 차단됩니다. 이미 로그인된 크롬/엣지에서 바로 작업하세요!
+          <span class="gai-banner-sub">팁: 크롬/엣지에서 답변을 복사하고 돌아오면 아래 칸에 자동 입력됩니다 · ChatGPT/Claude는 이메일 로그인으로 내장 창 이용 가능</span>
+        </div>
+        <button type="button" class="gai-btn teal" id="gaiBtnBannerBrowser">🌐 크롬/엣지에서 열기</button>
+      </div>
       <div class="gai-status" id="gaiStatus"></div>
       <div class="gai-host" id="gaiHost">AI 화면을 불러오는 중…</div>
       <div class="gai-foot">
+        <div class="gai-clip-banner hidden" id="gaiClipBanner">
+          <span id="gaiClipBannerMsg">📋 브라우저에서 복사한 새 답변이 감지되었습니다.</span>
+          <div style="display:flex;gap:5px;">
+            <button type="button" class="gai-btn teal" id="gaiBtnUseClip" style="padding:3px 9px;font-size:11px;">📥 답변 칸에 넣기</button>
+            <button type="button" class="gai-btn" id="gaiBtnDismissClip" style="padding:3px 7px;font-size:11px;">닫기</button>
+          </div>
+        </div>
         <div class="gai-foot-head">
           <strong>AI 답변 → 문서에 반영</strong>
           <span class="gai-badge" id="gaiBadge">답변 대기 중</span>
@@ -355,12 +486,17 @@
       insertedFor.delete(provider);
       if (cfg && cfg.api && cfg.api.extAiReload) cfg.api.extAiReload({ provider });
     });
-    q('#gaiBtnBrowser').addEventListener('click', async () => {
-      const text = refreshPrompt();
-      await copyText(cfg && cfg.api, text);
-      if (cfg && cfg.api && cfg.api.extAiOpenBrowser) await cfg.api.extAiOpenBrowser({ provider });
-      if (cfg && cfg.showToast) cfg.showToast('프롬프트를 복사하고 기본 브라우저로 열었습니다. 결과는 [📥 클립보드 붙여넣기]로 가져오세요.', 'info');
+    q('#gaiBtnBrowser').addEventListener('click', () => { openCurrentInExternalBrowser(); });
+    q('#gaiBtnBannerBrowser').addEventListener('click', () => { openCurrentInExternalBrowser(); });
+    q('#gaiBtnUseClip').addEventListener('click', () => {
+      if (pendingClipText) fillResultFromClipboard(pendingClipText);
     });
+    q('#gaiBtnDismissClip').addEventListener('click', () => { setPendingClipBanner(''); });
+    window.addEventListener('focus', () => { checkClipboardOnReturn(); });
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) checkClipboardOnReturn();
+    });
+    el.addEventListener('mouseenter', () => { checkClipboardOnReturn(); });
     q('#gaiInstrInput').addEventListener('input', () => { refreshPrompt(); });
     q('#gaiBtnRefresh').addEventListener('click', async () => {
       if (cfg && typeof cfg.onRefreshClick === 'function') cfg.onRefreshClick();
@@ -413,6 +549,8 @@
 
   function closeDock() {
     if (!dockEl) return;
+    awaitingBrowserReturn = false;
+    setPendingClipBanner('');
     dockEl.classList.add('hidden');
     if (cfg && cfg.api && cfg.api.extAiHide) cfg.api.extAiHide();
     if (cfg && typeof cfg.onClose === 'function') {
@@ -432,7 +570,28 @@
     q('#gaiResultTa').placeholder = cfg.resultPlaceholder || 'AI 답변이 나오면 [🤖 답변 가져오기] 또는 AI의 복사 버튼 후 [📥 클립보드 붙여넣기]';
     q('#gaiBtnApply').textContent = cfg.applyLabel || '✅ 적용';
     q('#gaiPromptBox').classList.add('hidden');
+    setAuthBanner(false);
+    setPendingClipBanner('');
+    awaitingBrowserReturn = false;
     setStatus('');
+
+    if (typeof unsubExtAiState === 'function') {
+      try { unsubExtAiState(); } catch {}
+      unsubExtAiState = null;
+    }
+    if (cfg && cfg.api && typeof cfg.api.onExtAiState === 'function') {
+      unsubExtAiState = cfg.api.onExtAiState((st) => {
+        if (!dockEl || dockEl.classList.contains('hidden')) return;
+        if (!st || (st.provider && st.provider !== provider)) return;
+        const site = AI_SITES.find((s) => s.id === provider) || AI_SITES[0];
+        if (st.isGoogleAuth) {
+          setAuthBanner(true, site.label);
+          setStatus(`🔒 구글 정책상 내장 창 로그인이 차단됩니다. [🌐 크롬/엣지 열기]로 바로 이어서 작업하세요!`, 'warn');
+        } else if (!st.isLoginPage) {
+          setAuthBanner(false);
+        }
+      });
+    }
 
     const ctrl = q('#gaiControls');
     ctrl.innerHTML = '';

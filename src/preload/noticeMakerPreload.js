@@ -14,6 +14,11 @@ contextBridge.exposeInMainWorld('noticeMakerApi', {
   extAiGrabAnswer: (payload) => ipcRenderer.invoke('extAi:grabAnswer', payload),
   extAiReload: (payload) => ipcRenderer.invoke('extAi:reload', payload),
   extAiOpenBrowser: (payload) => ipcRenderer.invoke('extAi:openBrowser', payload),
+  onExtAiState: (cb) => {
+    const listener = (_e, data) => cb(data);
+    ipcRenderer.on('extAi:state', listener);
+    return () => ipcRenderer.removeListener('extAi:state', listener);
+  },
   exportDocx: (payload) => ipcRenderer.invoke('noticeMaker:exportDocx', payload),
   exportPdf: (payload) => ipcRenderer.invoke('noticeMaker:exportPdf', payload),
   printPage: () => ipcRenderer.invoke('noticeMaker:print'),
