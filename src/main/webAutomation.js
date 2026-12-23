@@ -102,9 +102,40 @@ async function runKeepAliveCheck(webContents, options = {}) {
       return '';
     };
 
+    const DANGER_TEXT_RE = /(?:로그아웃|logout|log\\s*out|sign\\s*out|종료|닫기|취소|튜토리얼|도움말|메뉴|검색|글꼴|다크|환경설정|설정|마이페이지|알림|비밀번호)/i;
+    const DANGER_ATTR_RE = /(?:logout|log[_-]?out|signout|sign[_-]?out|tutorial|help|mypage)/i;
+
+    const isDangerElement = (el) => {
+      if (!el) return false;
+      let cur = el;
+      for (let depth = 0; depth < 6 && cur && cur !== document.body; depth += 1) {
+        const ownLbl = getFastLabel(cur);
+        const r = cur.getBoundingClientRect ? cur.getBoundingClientRect() : null;
+        const isCompact = !r || (r.width <= 260 && r.height <= 80);
+        if (isCompact && ownLbl && DANGER_TEXT_RE.test(ownLbl)) {
+          // "59:45후에 로그아웃됩니다."처럼 남은 시간 안내 문구 컨테이너는 로그아웃 버튼이 아님
+          if (!/(?:후에\\s*로그아웃|자동\\s*로그아웃\\s*예정|로그아웃\\s*됩니다)/.test(ownLbl)) {
+            return true;
+          }
+        }
+        const meta = [
+          cur.id || '',
+          typeof cur.className === 'string' ? cur.className : '',
+          (cur.getAttribute && cur.getAttribute('title')) || '',
+          (cur.getAttribute && cur.getAttribute('aria-label')) || '',
+          (cur.getAttribute && cur.getAttribute('onclick')) || '',
+          (cur.getAttribute && cur.getAttribute('href')) || '',
+        ].join(' ');
+        if (DANGER_ATTR_RE.test(meta)) return true;
+        cur = cur.parentElement;
+      }
+      return false;
+    };
+
     const triggerElClick = (el) => {
-      if (!el) return;
+      if (!el) return false;
       const target = el.closest('button, a, [role="button"], .cl-button, [onclick]') || el;
+      if (isDangerElement(el) || isDangerElement(target)) return false;
       const r = target.getBoundingClientRect();
       const common = {
         bubbles: true,
@@ -119,6 +150,7 @@ async function runKeepAliveCheck(webContents, options = {}) {
       target.dispatchEvent(new MouseEvent('mouseup', { ...common, buttons: 0 }));
       if (typeof target.click === 'function') target.click();
       else target.dispatchEvent(new MouseEvent('click', { ...common, buttons: 0 }));
+      return true;
     };
 
     const tryAutoConfirmDialog = () => {
@@ -260,7 +292,7 @@ async function runKeepAliveCheck(webContents, options = {}) {
       let best = null;
       for (let i = 0; i < candidates.length; i++) {
         const el = candidates[i];
-        if (!isVisible(el)) continue;
+        if (!isVisible(el) || isDangerElement(el)) continue;
         const er = el.getBoundingClientRect();
         if (er.top > 180) continue; // 상단 헤더 영역만 대상 (본문 오클릭 방지)
         const lbl = getFastLabel(el);
@@ -285,30 +317,36 @@ async function runKeepAliveCheck(webContents, options = {}) {
       }
       if (best) return best;
 
-      // 3) 타이머 바로 오른쪽에 붙은 원형 새로고침(↺) 아이콘 버튼 폴백 (예: "59:45후에 로그아웃됩니다. [↺]")
+      // 3) 타이머 바로 오른쪽에 붙은 독립 원형 새로고침(↺) 아이콘 버튼 폴백 (예: 업무포털 "59:45후에 로그아웃됩니다. [↺]")
+      // ※ 나이스의 '[↪ 로그아웃]' 버튼 내부 아이콘 오클릭 방지: 반드시 실제 클릭 호스트 자체 크기가 56x56 이하이고 위험 라벨이 없을 때만 허용!
       if (nearEl && nearRect) {
         const nearCy = nearRect.top + nearRect.height / 2;
         const container = nearEl.closest('header, .header, .gnb, .top, .util, .cl-layout-header') || (nearEl.parentElement && nearEl.parentElement.parentElement) || document.body;
         const adjEls = container.querySelectorAll('button, a, [role="button"], .cl-button, [onclick], input[type="button"], span, div, i, img, svg');
+        const seenHosts = new Set();
         let adjBest = null;
         const adjLimit = Math.min(adjEls.length, 400);
         for (let i = 0; i < adjLimit; i++) {
-          const el = adjEls[i];
-          if (el === nearEl || el.contains(nearEl) || nearEl.contains(el) || !isVisible(el)) continue;
-          const er = el.getBoundingClientRect();
-          if (er.width < 16 || er.width > 56 || er.height < 16 || er.height > 56) continue;
-          const cy = er.top + er.height / 2;
+          const rawEl = adjEls[i];
+          const host = rawEl.closest('button, a, [role="button"], .cl-button, input[type="button"], [onclick]') || rawEl;
+          if (!host || seenHosts.has(host)) continue;
+          seenHosts.add(host);
+          if (host === nearEl || host.contains(nearEl) || nearEl.contains(host) || !isVisible(host)) continue;
+          if (isDangerElement(host)) continue;
+          const hr = host.getBoundingClientRect();
+          if (hr.width < 16 || hr.width > 56 || hr.height < 16 || hr.height > 56) continue;
+          const cy = hr.top + hr.height / 2;
           if (Math.abs(cy - nearCy) > 32) continue;
-          if (er.left < nearRect.left || er.left - nearRect.right > 240) continue;
-          const lbl = getFastLabel(el);
-          if (lbl && /(로그아웃|종료|닫기|취소|메뉴|검색|도움말|글꼴|다크)/.test(lbl)) continue;
-          const tag = el.tagName;
-          const isClickable = tag === 'BUTTON' || tag === 'A' || tag === 'INPUT' || el.getAttribute('role') === 'button' || el.hasAttribute('onclick') || window.getComputedStyle(el).cursor === 'pointer';
+          if (hr.left < nearRect.left || hr.left - nearRect.right > 200) continue;
+          const lbl = getFastLabel(host);
+          if (lbl && !/^(?:연장|갱신|새로고침|초기화|시간연장|로그인연장|접속연장|연장하기|↻|↺|⟳)$/.test(lbl)) continue;
+          const tag = host.tagName;
+          const isClickable = tag === 'BUTTON' || tag === 'A' || tag === 'INPUT' || host.getAttribute('role') === 'button' || host.hasAttribute('onclick') || window.getComputedStyle(host).cursor === 'pointer';
           if (!isClickable) continue;
-          const dx = Math.max(0, er.left - nearRect.right);
+          const dx = Math.max(0, hr.left - nearRect.right);
           const score = (tag === 'BUTTON' || tag === 'A' ? 220 : 160) - dx * 0.5;
           if (!adjBest || score > adjBest.score) {
-            adjBest = { el, lbl: lbl || '연장 아이콘', score };
+            adjBest = { el: host, lbl: lbl || '연장 아이콘', score };
           }
         }
         if (adjBest) return adjBest;
@@ -354,8 +392,7 @@ async function runKeepAliveCheck(webContents, options = {}) {
       const extendLabel = foundBtn ? foundBtn.lbl : '';
 
       const targetBtn = extendBtn || loginEl;
-      if (targetBtn) {
-        triggerElClick(targetBtn);
+      if (targetBtn && triggerElClick(targetBtn)) {
         await wait(450);
         tryAutoConfirmDialog();
         await wait(250);
