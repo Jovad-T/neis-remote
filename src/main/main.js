@@ -4039,6 +4039,7 @@ app.whenReady().then(() => {
   }
   attachDownloadListenerToSession(session.fromPartition(PARTITION));
   attachDownloadListenerToSession(session.defaultSession);
+  printPreview.registerSessionPreload(session.fromPartition(PARTITION));
   registerIpcHandlers();
   createTray();
   createMainWindow();

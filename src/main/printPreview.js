@@ -32,9 +32,19 @@ const MARGIN_PRESETS = {
 };
 
 function createPrintPreviewManager({ getMainWindow, getAppIcon, onPdfSaved, sendToast }) {
-  const sessions = new Map(); // previewWebContentsId -> { targetWc, win, tempPdfPath, lastPdfBuf, title }
+  const sessions = new Map(); // previewWebContentsId -> { targetWc, offscreenWin, fixedPdfBuf, win, tempPdfPath, lastPdfBuf, title }
   const lastTriggerByWc = new Map(); // targetWcId -> timestamp
   let ipcRegistered = false;
+
+  function cleanupSessionResources(sessionObj) {
+    if (!sessionObj) return;
+    cleanupTempFile(sessionObj.tempPdfPath);
+    sessionObj.tempPdfPath = '';
+    if (sessionObj.offscreenWin && !sessionObj.offscreenWin.isDestroyed()) {
+      try { sessionObj.offscreenWin.close(); } catch {}
+    }
+    sessionObj.offscreenWin = null;
+  }
 
   function cleanupTempFile(filePath) {
     if (!filePath) return;
@@ -83,11 +93,27 @@ function createPrintPreviewManager({ getMainWindow, getAppIcon, onPdfSaved, send
   }
 
   async function renderSessionPdf(sessionObj, opts = {}) {
-    if (!sessionObj || !sessionObj.targetWc || sessionObj.targetWc.isDestroyed()) {
-      return { ok: false, error: '원본 화면이 이미 닫혔습니다.' };
-    }
+    if (!sessionObj) return { ok: false, error: '미리보기 세션이 만료되었습니다.' };
     try {
-      const pdfBuf = await sessionObj.targetWc.printToPDF(makePdfOptions(opts));
+      // 1) 리포트 뷰어가 생성한 원본 PDF 바이트(blob: PDF 등)인 경우 그대로 실시간 미리보기 제공
+      if (sessionObj.fixedPdfBuf && Buffer.isBuffer(sessionObj.fixedPdfBuf)) {
+        if (!sessionObj.tempPdfPath || !fs.existsSync(sessionObj.tempPdfPath)) {
+          const nextPath = path.join(os.tmpdir(), `gyomuon-print-${sessionObj.win.id}-${Date.now()}.pdf`);
+          fs.writeFileSync(nextPath, sessionObj.fixedPdfBuf);
+          sessionObj.tempPdfPath = nextPath;
+        }
+        sessionObj.lastPdfBuf = sessionObj.fixedPdfBuf;
+        const fileUrl = `file:///${sessionObj.tempPdfPath.replace(/\\/g, '/')}#toolbar=1&navpanes=0&view=FitH`;
+        return { ok: true, pdfUrl: fileUrl, bytes: sessionObj.fixedPdfBuf.length, isOriginalPdf: true };
+      }
+      // 2) HTML 캡처 오프스크린 창 또는 원본 webContents를 printToPDF로 렌더링
+      const renderWc = (sessionObj.offscreenWin && !sessionObj.offscreenWin.isDestroyed())
+        ? sessionObj.offscreenWin.webContents
+        : sessionObj.targetWc;
+      if (!renderWc || renderWc.isDestroyed()) {
+        return { ok: false, error: '원본 화면이 이미 닫혔습니다.' };
+      }
+      const pdfBuf = await renderWc.printToPDF(makePdfOptions(opts));
       cleanupTempFile(sessionObj.tempPdfPath);
       const nextPath = path.join(os.tmpdir(), `gyomuon-print-${sessionObj.win.id}-${Date.now()}.pdf`);
       fs.writeFileSync(nextPath, pdfBuf);
@@ -100,18 +126,49 @@ function createPrintPreviewManager({ getMainWindow, getAppIcon, onPdfSaved, send
     }
   }
 
+  function getPrintableWc(sessionObj) {
+    if (!sessionObj) return null;
+    if (sessionObj.offscreenWin && !sessionObj.offscreenWin.isDestroyed()) {
+      return sessionObj.offscreenWin.webContents;
+    }
+    if (sessionObj.fixedPdfBuf && sessionObj.win && !sessionObj.win.isDestroyed()) {
+      return sessionObj.win.webContents;
+    }
+    if (sessionObj.targetWc && !sessionObj.targetWc.isDestroyed()) {
+      return sessionObj.targetWc;
+    }
+    return null;
+  }
+
   function registerIpcOnce() {
     if (ipcRegistered) return;
     ipcRegistered = true;
 
+    ipcMain.on('printPreview:intercepted', async (event, payload = {}) => {
+      try {
+        const senderWc = event.sender;
+        if (!senderWc || senderWc.isDestroyed()) return;
+        const u = senderWc.getURL() || '';
+        if (/print-preview\.html/i.test(u) || sessions.has(senderWc.id)) return;
+        await openPrintPreview(senderWc, {
+          title: payload.title || senderWc.getTitle() || '인쇄 미리보기',
+          capturedHtml: payload.kind === 'html' ? String(payload.html || '') : '',
+          pdfBase64: payload.kind === 'pdf-base64' ? String(payload.pdfBase64 || '') : '',
+        });
+      } catch {
+        // ignore
+      }
+    });
+
     ipcMain.handle('printPreview:init', async (event) => {
       const s = sessions.get(event.sender.id);
-      if (!s || !s.targetWc || s.targetWc.isDestroyed()) {
+      const wcForPrinters = getPrintableWc(s) || event.sender;
+      if (!s || !wcForPrinters || wcForPrinters.isDestroyed()) {
         return { ok: false, error: '원본 화면을 찾을 수 없습니다.' };
       }
       let printers = [];
       try {
-        const list = await s.targetWc.getPrintersAsync();
+        const list = await wcForPrinters.getPrintersAsync();
         printers = (Array.isArray(list) ? list : []).map((p) => ({
           name: p.name,
           displayName: p.displayName || p.name,
@@ -120,7 +177,7 @@ function createPrintPreviewManager({ getMainWindow, getAppIcon, onPdfSaved, send
       } catch {
         printers = [];
       }
-      return { ok: true, title: s.title || '인쇄 미리보기', printers };
+      return { ok: true, title: s.title || '인쇄 미리보기', printers, isOriginalPdf: Boolean(s.fixedPdfBuf) };
     });
 
     ipcMain.handle('printPreview:render', async (event, opts = {}) => {
@@ -159,7 +216,8 @@ function createPrintPreviewManager({ getMainWindow, getAppIcon, onPdfSaved, send
 
     ipcMain.handle('printPreview:printNow', async (event, opts = {}) => {
       const s = sessions.get(event.sender.id);
-      if (!s || !s.targetWc || s.targetWc.isDestroyed()) {
+      const printWc = getPrintableWc(s);
+      if (!s || !printWc || printWc.isDestroyed()) {
         return { ok: false, error: '원본 화면이 이미 닫혔습니다.' };
       }
       // 'Microsoft Print to PDF'를 선택한 경우 바로 깔끔한 PDF 저장 대화상자로 연결
@@ -185,9 +243,33 @@ function createPrintPreviewManager({ getMainWindow, getAppIcon, onPdfSaved, send
         })();
         return saved;
       }
+      // 원본 PDF인 경우 숨겨진 PDF 뷰어 창에 로드 후 인쇄
+      if (s.fixedPdfBuf && s.tempPdfPath) {
+        return new Promise((resolve) => {
+          const pdfWin = new BrowserWindow({ show: false, width: 900, height: 1100, webPreferences: { plugins: true } });
+          pdfWin.webContents.once('did-finish-load', () => {
+            setTimeout(() => {
+              if (pdfWin.isDestroyed()) return resolve({ ok: false, error: '인쇄 창이 닫혔습니다.' });
+              pdfWin.webContents.print(makePrintOptions(opts), (success, failureReason) => {
+                try { if (!pdfWin.isDestroyed()) pdfWin.close(); } catch {}
+                if (success) {
+                  if (typeof sendToast === 'function') sendToast('🖨 인쇄를 시작했습니다.', 'success');
+                  resolve({ ok: true });
+                } else {
+                  resolve({ ok: false, error: failureReason || '인쇄가 취소되었거나 실패했습니다.' });
+                }
+              });
+            }, 600);
+          });
+          pdfWin.loadFile(s.tempPdfPath).catch((err) => {
+            try { if (!pdfWin.isDestroyed()) pdfWin.close(); } catch {}
+            resolve({ ok: false, error: err && err.message ? err.message : String(err) });
+          });
+        });
+      }
       return new Promise((resolve) => {
         try {
-          s.targetWc.print(makePrintOptions(opts), (success, failureReason) => {
+          printWc.print(makePrintOptions(opts), (success, failureReason) => {
             if (success) {
               if (typeof sendToast === 'function') sendToast('🖨 인쇄를 시작했습니다.', 'success');
               resolve({ ok: true });
@@ -203,12 +285,13 @@ function createPrintPreviewManager({ getMainWindow, getAppIcon, onPdfSaved, send
 
     ipcMain.handle('printPreview:systemDialog', async (event, opts = {}) => {
       const s = sessions.get(event.sender.id);
-      if (!s || !s.targetWc || s.targetWc.isDestroyed()) {
+      const printWc = getPrintableWc(s);
+      if (!s || !printWc || printWc.isDestroyed()) {
         return { ok: false, error: '원본 화면이 이미 닫혔습니다.' };
       }
       return new Promise((resolve) => {
         try {
-          s.targetWc.print({
+          printWc.print({
             silent: false,
             printBackground: opts.printBackground !== false,
           }, (success, failureReason) => {
@@ -221,7 +304,7 @@ function createPrintPreviewManager({ getMainWindow, getAppIcon, onPdfSaved, send
     });
   }
 
-  function openPrintPreview(targetWc, { title = '' } = {}) {
+  async function openPrintPreview(targetWc, { title = '', capturedHtml = '', pdfBase64 = '' } = {}) {
     if (!targetWc || targetWc.isDestroyed()) return { ok: false, error: '인쇄할 화면이 없습니다.' };
     const now = Date.now();
     const prevAt = lastTriggerByWc.get(targetWc.id) || 0;
@@ -230,11 +313,44 @@ function createPrintPreviewManager({ getMainWindow, getAppIcon, onPdfSaved, send
 
     registerIpcOnce();
 
-    // 동일 targetWc에 대해 이미 열린 미리보기 창이 있으면 포커스 후 재사용
-    for (const s of sessions.values()) {
-      if (s.targetWc === targetWc && s.win && !s.win.isDestroyed()) {
-        s.win.focus();
-        return { ok: true, reused: true };
+    // 캡처된 리포트 HTML / PDF가 없고 동일 targetWc의 미리보기가 이미 열려 있으면 포커스
+    if (!capturedHtml && !pdfBase64) {
+      for (const s of sessions.values()) {
+        if (s.targetWc === targetWc && !s.offscreenWin && !s.fixedPdfBuf && s.win && !s.win.isDestroyed()) {
+          s.win.focus();
+          return { ok: true, reused: true };
+        }
+      }
+    }
+
+    let offscreenWin = null;
+    let fixedPdfBuf = null;
+
+    if (pdfBase64) {
+      try {
+        fixedPdfBuf = Buffer.from(pdfBase64, 'base64');
+      } catch {
+        fixedPdfBuf = null;
+      }
+    } else if (capturedHtml) {
+      try {
+        offscreenWin = new BrowserWindow({
+          show: false,
+          width: 1024,
+          height: 1448,
+          webPreferences: {
+            contextIsolation: true,
+            nodeIntegration: false,
+            sandbox: true,
+          },
+        });
+        const tmpHtmlPath = path.join(os.tmpdir(), `gyomuon-print-src-${Date.now()}.html`);
+        fs.writeFileSync(tmpHtmlPath, capturedHtml, 'utf8');
+        await offscreenWin.loadFile(tmpHtmlPath);
+        offscreenWin.on('closed', () => cleanupTempFile(tmpHtmlPath));
+      } catch {
+        try { if (offscreenWin && !offscreenWin.isDestroyed()) offscreenWin.close(); } catch {}
+        offscreenWin = null;
       }
     }
 
@@ -268,6 +384,8 @@ function createPrintPreviewManager({ getMainWindow, getAppIcon, onPdfSaved, send
 
     const sessionObj = {
       targetWc,
+      offscreenWin,
+      fixedPdfBuf,
       win: previewWin,
       tempPdfPath: '',
       lastPdfBuf: null,
@@ -277,7 +395,7 @@ function createPrintPreviewManager({ getMainWindow, getAppIcon, onPdfSaved, send
     sessions.set(wcId, sessionObj);
 
     previewWin.on('closed', () => {
-      cleanupTempFile(sessionObj.tempPdfPath);
+      cleanupSessionResources(sessionObj);
       sessions.delete(wcId);
     });
 
@@ -341,14 +459,33 @@ function createPrintPreviewManager({ getMainWindow, getAppIcon, onPdfSaved, send
         // ignore
       }
     });
-    wc.on('console-message', (_ev, _level, message) => {
-      if (message === PRINT_REQUEST_TOKEN && !isPreviewSelf()) {
+    wc.on('console-message', (ev, _level, message) => {
+      const msg = (ev && typeof ev.message === 'string') ? ev.message : message;
+      if (msg === PRINT_REQUEST_TOKEN && !isPreviewSelf()) {
         openPrintPreview(wc);
       }
     });
   }
 
-  return { openPrintPreview, attachToWebContents };
+  function registerSessionPreload(ses) {
+    registerIpcOnce();
+    if (!ses) return;
+    try {
+      const normalPath = path.join(__dirname, '..', 'preload', 'webPrintHookPreload.js');
+      const unpackedPath = normalPath.replace(/app\.asar([\\/])/i, 'app.asar.unpacked$1');
+      const filePath = (unpackedPath !== normalPath && fs.existsSync(unpackedPath)) ? unpackedPath : normalPath;
+      if (typeof ses.registerPreloadScript === 'function') {
+        ses.registerPreloadScript({ type: 'frame', id: 'gyomu-print-hook', filePath });
+      } else if (typeof ses.setPreloads === 'function') {
+        const cur = typeof ses.getPreloads === 'function' ? ses.getPreloads() : [];
+        if (!cur.includes(filePath)) ses.setPreloads([...cur, filePath]);
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  return { openPrintPreview, attachToWebContents, registerSessionPreload };
 }
 
 module.exports = { createPrintPreviewManager };

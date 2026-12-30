@@ -262,12 +262,20 @@
     awaitingBrowserReturn = true;
     setPendingClipBanner('');
     const site = AI_SITES.find((s) => s.id === provider) || AI_SITES[0];
+    let openRes = null;
     if (cfg && cfg.api && cfg.api.extAiOpenBrowser) {
-      await cfg.api.extAiOpenBrowser({ provider });
+      openRes = await cfg.api.extAiOpenBrowser({ provider, promptText: text });
     }
-    setStatus(`🌐 크롬/엣지에서 ${site.label}을(를) 열었습니다! Ctrl+V → Enter 후 답변을 [복사]하고 교무ON으로 돌아오시면 자동으로 채워집니다.`, 'ok');
-    if (cfg && cfg.showToast) {
-      cfg.showToast(`🌐 프롬프트 복사 완료! 크롬/엣지에서 ${site.label}에 Ctrl+V → 답변 복사 후 돌아오세요.`, 'success');
+    if (openRes && openRes.prefilled) {
+      setStatus(`✅ 크롬/엣지에서 ${site.label}을(를) 프롬프트가 채워진 상태로 열었습니다! Enter만 누르고 답변을 [복사]해 돌아오시면 자동 입력됩니다.`, 'ok');
+      if (cfg && cfg.showToast) {
+        cfg.showToast(`✅ 크롬/엣지에 ${site.label} 프롬프트를 바로 채워 열었습니다! Enter → 답변 복사 후 돌아오세요.`, 'success');
+      }
+    } else {
+      setStatus(`🌐 크롬/엣지에서 ${site.label}을(를) 열었습니다! 프롬프트가 복사되어 있으니 Ctrl+V → Enter 후 답변을 [복사]해 돌아오시면 자동 입력됩니다.`, 'ok');
+      if (cfg && cfg.showToast) {
+        cfg.showToast(`🌐 프롬프트 복사 완료! 크롬/엣지에서 ${site.label}에 Ctrl+V → 답변 복사 후 돌아오세요.`, 'success');
+      }
     }
   }
 

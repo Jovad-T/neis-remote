@@ -359,15 +359,25 @@ function createExternalAiPanel({ getMainWindow, getTab, canShow, sites = DEFAULT
     return { ok: true };
   }
 
-  async function openInBrowser({ provider } = {}) {
+  async function openInBrowser({ provider, promptText = '' } = {}) {
     const key = provider || activeProvider || 'gemini';
     const view = views.get(key);
     const cur = view && !view.webContents.isDestroyed() ? view.webContents.getURL() : '';
     const defaultUrl = (sites[key] && sites[key].url) || sites.gemini.url;
+    // ChatGPT · Claude는 공식 ?q= URL 파라미터로 프롬프트 바로 채우기 지원 (초장문 일괄 제외)
+    const promptStr = String(promptText || '').trim();
+    if ((key === 'chatgpt' || key === 'claude') && promptStr) {
+      const encoded = encodeURIComponent(promptStr);
+      if (encoded.length <= 3600) {
+        const prefillUrl = `${defaultUrl}${defaultUrl.includes('?') ? '&' : '?'}q=${encoded}`;
+        await shell.openExternal(prefillUrl);
+        return { ok: true, url: prefillUrl, prefilled: true };
+      }
+    }
     // 내장 창이 구글/OAuth 로그인 차단 화면에 머물러 있으면 오류 URL 대신 AI 서비스 정상 주소를 염
     const url = /^https?:\/\//i.test(cur) && !isAuthOrLoginUrl(cur) ? cur : defaultUrl;
     await shell.openExternal(url);
-    return { ok: true, url };
+    return { ok: true, url, prefilled: false };
   }
 
   function destroy() {
