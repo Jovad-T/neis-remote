@@ -1133,6 +1133,7 @@ function bindEvents() {
   $('btnNavBack').addEventListener('click', () => neisRemote.tabAction('back'));
   $('btnNavForward').addEventListener('click', () => neisRemote.tabAction('forward'));
   $('btnNavReload').addEventListener('click', () => neisRemote.tabAction('reload'));
+  if ($('btnPrintPreview')) $('btnPrintPreview').addEventListener('click', () => neisRemote.tabAction('print'));
   $('btnOpenExternal').addEventListener('click', () => neisRemote.tabAction('openExternal'));
   $('urlForm').addEventListener('submit', (e) => {
     e.preventDefault();

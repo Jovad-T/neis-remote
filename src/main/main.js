@@ -2210,6 +2210,10 @@ function registerIpcHandlers() {
         wc.reloadIgnoringCache();
       }
     }
+    if (action === 'print') {
+      printPreview.openPrintPreview(wc, { title: tab.title });
+      return;
+    }
     if (action === 'openExternal') shell.openExternal(wc.getURL());
     if (action === 'navigate' && payload) {
       const formatted = /^https?:\/\//i.test(payload) ? payload : `https://${payload}`;
